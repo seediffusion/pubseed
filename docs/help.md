@@ -133,10 +133,8 @@ Pubseed plays a sound when something happens that you might want to know about w
 
 | Sound | When it plays | File |
 | --- | --- | --- |
-| New notification | A notification arrives | `app
-ew-notification` |
-| New audio | The feed you're on has new posts | `app
-ew-audio` |
+| New notification | A notification arrives | `app\new-notification` |
+| New audio | The feed you're on has new posts | `app\new-audio` |
 | A stream has gone live | The Live tab has a new stream | `app\live-alert` |
 | Chat message | Someone writes in the stream you're in | `live\chat` |
 | Your chat message sent | Your message has gone through | `live\chat-sent` |
