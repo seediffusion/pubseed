@@ -47,6 +47,10 @@ pub struct Config {
     pub check_for_updates: bool,
     /// Changes to the global hotkeys' keys; see `ui::hotkeys`.
     pub hotkeys: std::collections::BTreeMap<String, String>,
+    /// The sounds' volume, in percent.
+    pub sounds_volume: u32,
+    /// Sounds turned on or off, by name; a sound not listed is as it starts.
+    pub sounds: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for Config {
@@ -66,7 +70,15 @@ impl Default for Config {
             save_folder: String::new(),
             check_for_updates: true,
             hotkeys: crate::ui::hotkeys::defaults(),
+            sounds_volume: 80,
+            sounds: std::collections::BTreeMap::new(),
         }
+    }
+}
+
+impl Config {
+    pub fn sound_on(&self, sound: &crate::sounds::Sound) -> bool {
+        self.sounds.get(sound.name).copied().unwrap_or(sound.on_by_default)
     }
 }
 

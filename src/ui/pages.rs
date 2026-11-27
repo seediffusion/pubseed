@@ -522,6 +522,7 @@ pub fn check_feed(app: &Rc<App>) {
                 page.show_rows(Select::Keep);
             }
             if tell && app.current().is_some_and(|current| current.id == id) {
+                app.sound(if new_audio { "app/new-audio" } else { "app/live-alert" });
                 app.notify(match (new_audio, new_stream, newest_first) {
                     (true, _, true) => "New audios. Press F5 to show them.",
                     (true, _, false) => "This list has changed. Press F5 to update it.",
@@ -857,10 +858,9 @@ pub fn submit(app: &Rc<App>, page: &Rc<Page>) {
             background(
                 app,
                 move |api| api.send_chat(&stream_id, &text),
-                |app, result| {
-                    if let Err(error) = result {
-                        app.notify(&error);
-                    }
+                |app, result| match result {
+                    Err(error) => app.notify(&error),
+                    Ok(_) => app.sound("live/chat-sent"),
                 },
             );
         }
@@ -1477,6 +1477,11 @@ pub fn command(app: &Rc<App>, page: &Rc<Page>, id: Id) {
     }
 }
 
+thread_local! {
+    /// The unread notification count last seen, to tell when one arrives.
+    static LAST_UNREAD: Cell<Option<i64>> = const { Cell::new(None) };
+}
+
 /// Shows how many notifications are unread on the Notifications tab.
 pub fn poll_unread(app: &Rc<App>) {
     if app.api.token().is_some() {
@@ -1485,6 +1490,12 @@ pub fn poll_unread(app: &Rc<App>) {
             |api| api.unread_notifications(),
             |app, result| {
                 if let Ok(count) = result {
+                    // The first count after starting is only remembered, so
+                    // notifications that were already there make no sound.
+                    let before = LAST_UNREAD.with(|last| last.replace(Some(count)));
+                    if before.is_some_and(|before| count > before) {
+                        app.sound("app/new-notification");
+                    }
                     set_tab_count(app, TAB_NOTIFICATIONS, count);
                 }
             },

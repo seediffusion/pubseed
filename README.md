@@ -51,6 +51,8 @@ When you join a live stream, its audio starts playing and the Live tab turns int
 | F1 | Pubseed help |
 | Ctrl+Alt+Shift+A | Show or hide Pubseed, from any program |
 
+Pubseed plays a sound for new notifications, new posts, streams going live and things happening in a stream. Settings turns each one on or off. The sounds are plain files in the `sounds` folder where Pubseed is installed, so you can swap any of them for your own under the same name.
+
 File, Global hotkeys sets keys that work while another program is in front: show or hide Pubseed, play or pause, next and previous in the queue, and reading the last announcement again. Only show or hide is on to begin with.
 
 In a list, Left and Right skip through whatever is playing and Delete removes your own comment or a notification, and Clear all on a notification's menu removes every one of them. Save audio, on an upload's menu or under More on its page, keeps a copy of the original file wherever you choose, and remembers the folder for next time. When a comment or chat message has a web link in it, its menu has Open link, which shows you the whole address before opening it in your browser. On the Position slider, the arrows move 5 seconds, Page Up and Page Down move 30, Home and End go to the start and end, and the number keys jump through the audio (5 is halfway).

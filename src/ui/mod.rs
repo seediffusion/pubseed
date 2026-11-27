@@ -189,6 +189,18 @@ impl App {
         *self.last_said.borrow_mut() = text.to_string();
     }
 
+    /// Plays one of Pubseed's sounds, such as `app/new-audio`, unless it's off.
+    pub fn sound(&self, name: &str) {
+        let cfg = self.cfg.borrow();
+        let on = crate::sounds::SOUNDS
+            .iter()
+            .find(|sound| sound.name == name)
+            .is_some_and(|sound| cfg.sound_on(sound));
+        if on {
+            crate::sounds::play(name, cfg.sounds_volume);
+        }
+    }
+
     /// Reads a chat message with whichever output Settings chose.
     pub fn speak(&self, text: &str) {
         let cfg = self.cfg.borrow();
@@ -512,7 +524,12 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
             });
         }
         ID_LISTENERS => live::listeners(app),
-        ID_LEAVE => live::leave(app, "Left the stream"),
+        ID_LEAVE => {
+            if app.room.borrow().is_some() {
+                app.sound("live/leave");
+            }
+            live::leave(app, "Left the stream");
+        }
         ID_HELP => open_help(app),
         ID_CHECK_UPDATES => check_for_updates(app, CheckTrigger::Manual),
         ID_WEBSITE => open_in_browser(&app.api.base),

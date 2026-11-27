@@ -122,9 +122,33 @@ File, Settings (Ctrl+Comma) has:
 - **Skip back and forward by:** how far the skip keys move.
 - **Read live chat messages aloud:** the same as Ctrl+Shift+R.
 - **Check for updates when Pubseed starts:** on unless you turn it off. Help, Check for updates works either way.
+- **Sounds volume** and **Sounds:** see [Sounds](#sounds).
 - **Read chat with:** your screen reader, or one of the voices installed in Windows. A separate voice keeps chat from interrupting your screen reader. If you choose a voice, you can pick which one, set how fast it talks, and try it out with Test the voice.
 
 Settings are kept in `%APPDATA%\pubseed\settings.json`.
+
+## Sounds
+
+Pubseed plays a sound when something happens that you might want to know about without looking:
+
+| Sound | When it plays | File |
+| --- | --- | --- |
+| New notification | A notification arrives | `app
+ew-notification` |
+| New audio | The feed you're on has new posts | `app
+ew-audio` |
+| A stream has gone live | The Live tab has a new stream | `app\live-alert` |
+| Chat message | Someone writes in the stream you're in | `live\chat` |
+| Your chat message sent | Your message has gone through | `live\chat-sent` |
+| Joined a stream | You join a stream | `live\join` |
+| Left a stream | You leave one | `live\leave` |
+| Stream ended | The person streaming ends it | `live\stream-ended` |
+| Listener count went up | Someone starts listening to the stream you're in | `live\listener-up` |
+| Listener count went down | Someone stops | `live\listener-down` |
+
+The two listener sounds are off to begin with, since a busy stream's count changes all the time. In Settings, the Sounds list shows each one, on or off: Space turns the selected sound on or off, and Enter, or Play the sound, plays it. Sounds volume sets how loud they all are, apart from what you're listening to.
+
+The sounds are ordinary files in the `sounds` folder where Pubseed is installed, usually `C:\Program Files\Pubseed\sounds`. To use a sound you like better, save it over the one there under the same name. It can be a WAV, OGG, FLAC or MP3 file; if you use a different type, delete the old file so only yours is left. Updating Pubseed puts its own sounds back, so keep a copy of yours.
 
 ## Global hotkeys
 

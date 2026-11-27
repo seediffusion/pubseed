@@ -69,6 +69,7 @@ fn enter(app: &Rc<App>, joined: StreamPage) {
         .user
         .as_ref()
         .map_or("someone", |user| user.display_name.as_str());
+    app.sound("live/join");
     app.notify(&format!("Joined {}, by {host}", stream.title));
     playback::play_stream(app, stream);
 }
@@ -91,17 +92,28 @@ fn on_event(app: &Rc<App>, page_id: u64, event: LiveEvent) {
                 .is_some_and(|user| user.id == chat.user.id);
             let text = format!("{}: {}", chat.user.display_name, chat.content);
             pages::append_chat(&page, chat);
+            if !mine {
+                app.sound("live/chat");
+            }
             if app.cfg.borrow().read_chat && !mine {
                 app.speak(&text);
             }
         }
         LiveEvent::ChatDeleted(chat_id) => pages::remove_item(&page, &chat_id),
         LiveEvent::Listeners(count) => {
-            if let Some(room) = app.room.borrow_mut().as_mut() {
-                room.listeners = count;
+            let before = app.room.borrow_mut().as_mut().map(|room| {
+                std::mem::replace(&mut room.listeners, count)
+            });
+            match before {
+                Some(before) if count > before => app.sound("live/listener-up"),
+                Some(before) if count < before => app.sound("live/listener-down"),
+                _ => {}
             }
         }
-        LiveEvent::Finished => leave(app, "The stream has ended"),
+        LiveEvent::Finished => {
+            app.sound("live/stream-ended");
+            leave(app, "The stream has ended");
+        }
     }
 }
 

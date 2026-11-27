@@ -3,6 +3,7 @@
 use super::*;
 use crate::acc;
 use crate::config::Appearance;
+use crate::sounds::SOUNDS;
 
 const SKIP_CHOICES: [u32; 4] = [5, 10, 15, 30];
 
@@ -282,6 +283,78 @@ pub fn settings(app: &Rc<App>) {
         });
     }
 
+    // Sounds, laid out as Ramblio's are: Space turns the selected one on or
+    // off, and Enter plays it.
+    form.label("Sounds volume");
+    let sounds_volume = Slider::builder(&form.panel)
+        .with_min_value(0)
+        .with_max_value(100)
+        .with_value(cfg.sounds_volume as i32)
+        .build();
+    form.add(&sounds_volume, "Sounds volume");
+    form.label("Sounds. Space turns one on or off, Enter plays it");
+    let sound_list = ListBox::builder(&form.panel)
+        .with_size(Size::new(340, 150))
+        .build();
+    acc::native_list(&sound_list);
+    let sounds_on: Rc<RefCell<Vec<bool>>> =
+        Rc::new(RefCell::new(SOUNDS.iter().map(|sound| cfg.sound_on(sound)).collect()));
+    let row = |index: usize, on: bool| {
+        format!("{}, {}", SOUNDS[index].label, if on { "on" } else { "off" })
+    };
+    let rows: Vec<String> = sounds_on
+        .borrow()
+        .iter()
+        .enumerate()
+        .map(|(index, on)| row(index, *on))
+        .collect();
+    sound_list.set_items(&rows.iter().map(String::as_str).collect::<Vec<_>>());
+    sound_list.set_selection(0, true);
+    form.sizer
+        .add(&sound_list, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    let play_sound = Button::builder(&form.panel)
+        .with_label("Play the sound")
+        .build();
+    form.sizer.add(&play_sound, 0, SizerFlag::All, 8);
+    let play = move || {
+        if let Some(index) = sound_list.get_selection() {
+            crate::sounds::play(SOUNDS[index as usize].name, sounds_volume.value() as u32);
+        }
+    };
+    play_sound.on_click(move |_| play());
+    {
+        let sounds_on = sounds_on.clone();
+        form.dialog.on_char_hook(move |event| {
+            let mut used = false;
+            if let WindowEventData::Keyboard(key) = &event
+                && sound_list.has_focus()
+                && !key.control_down()
+                && !key.alt_down()
+                && let Some(index) = sound_list.get_selection()
+            {
+                let index = index as usize;
+                match key.get_key_code().unwrap_or(0) {
+                    WXK_SPACE => {
+                        let on = {
+                            let mut sounds_on = sounds_on.borrow_mut();
+                            sounds_on[index] = !sounds_on[index];
+                            sounds_on[index]
+                        };
+                        // Rewriting the row has the screen reader read it again.
+                        sound_list.set_string(index as u32, &row(index, on));
+                        used = true;
+                    }
+                    WXK_RETURN | WXK_NUMPAD_ENTER => {
+                        play();
+                        used = true;
+                    }
+                    _ => {}
+                }
+            }
+            event.skip(!used);
+        });
+    }
+
     let confirmed = form.run(app, "OK", &appearance);
     if confirmed {
         let mut cfg = app.cfg.borrow_mut();
@@ -297,6 +370,14 @@ pub fn settings(app: &Rc<App>) {
         };
         cfg.voice = chosen_voice(&voice);
         cfg.voice_rate = rate.value();
+        cfg.sounds_volume = sounds_volume.value() as u32;
+        // Only sounds changed from how they start are written down.
+        cfg.sounds = SOUNDS
+            .iter()
+            .zip(sounds_on.borrow().iter())
+            .filter(|(sound, on)| sound.on_by_default != **on)
+            .map(|(sound, on)| (sound.name.to_string(), *on))
+            .collect();
         cfg.save();
         if let Some(menu_bar) = app.w.frame.get_menu_bar() {
             menu_bar.check_item(ID_READ_CHAT, cfg.read_chat);

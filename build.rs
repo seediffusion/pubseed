@@ -21,7 +21,25 @@ fn main() {
     if let Some(dir) = shipfitter::build::target_profile_dir() {
         convert("docs/help.md".as_ref(), &dir.join("help.html"), &Page::default())
             .expect("help page");
+        // The sounds sit loose beside the program, as the installer puts them,
+        // so anyone can replace one.
+        copy_folder("sounds".as_ref(), &dir.join("sounds")).expect("sounds");
     }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=docs/help.md");
+    println!("cargo:rerun-if-changed=sounds");
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }

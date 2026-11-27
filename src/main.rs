@@ -9,6 +9,7 @@ mod config;
 mod devalue;
 mod player;
 mod recorder;
+mod sounds;
 mod speech;
 mod stretch;
 mod ui;
