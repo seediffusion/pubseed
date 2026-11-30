@@ -8,6 +8,8 @@ This file covers code and libraries in Pubseed that come from other projects. Th
 
 Parts of `src/acc.rs` and `src/speech.rs` are adapted from Pubsplash, an accessible AudioPub streaming client: the way list boxes and other controls are made to read properly with screen readers, and the UI Automation provider Pubseed uses to speak through the running screen reader.
 
+The sounds in `sounds/live` are Pubsplash's default sound pack, unchanged apart from their names: `chat.wav` is `se_incoming_chat_01.wav`, `chat-sent.wav` is `se_outgoing_chat_01.wav`, `listener-up.wav` is `se_listener_increase_01.wav`, `listener-down.wav` is `se_listener_decrease_01.wav`, `join.wav` is `ui_startup_01.wav`, and `leave.wav` and `stream-ended.wav` are `ui_shutdown_01.wav`.
+
 Upstream repository:
 https://github.com/cha0t1cnu3tral/pubsplash
 
