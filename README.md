@@ -8,7 +8,7 @@ Pubseed is in early development and only runs on Windows for now. Broadcasting y
 
 ## Installing
 
-Download the latest `pubseed-setup` program from the [releases page](https://github.com/seediffusion/pubseed/releases) and run it. It installs Pubseed for everyone on the computer and adds it to the Start menu; if you don't have administrator rights, it offers to install it just for you instead. Running a newer setup program later upgrades the copy you have, and your settings and sign-in are kept.
+Download the latest `pubseed_setup` program from the [releases page](https://github.com/seediffusion/pubseed/releases) and run it. It installs Pubseed for everyone on the computer and adds it to the Start menu; if you don't have administrator rights, it offers to install it just for you instead. Running a newer setup program later upgrades the copy you have, and your settings and sign-in are kept.
 
 Pubseed looks for a new version each time it starts, and Help, Check for updates looks straight away. If there is one, it tells you what's new and asks whether to install it. The update downloads, installs out of sight and starts Pubseed again; if Pubseed is installed for everyone, Windows asks for permission first. Settings has a box to turn the check at startup off.
 
