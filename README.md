@@ -104,13 +104,25 @@ It's written to `target\installer`. The version comes from `Cargo.toml`.
 
 ### Publishing a release
 
-Pubseed's updater looks at the latest release on GitHub, so a release has to be published as a full release, not a pre-release, and tagged with its version, such as `v0.3.0`. It needs two files: `pubseed_setup.exe`, and its signature, `pubseed_setup.exe.minisig`, which [minisign](https://jedisct1.github.io/minisign/) makes with the release key:
+Pubseed's updater looks at the latest release on GitHub, so a release has to be published as a full release, not a pre-release, and tagged with its version, such as `v0.3.0`. It needs two files: `pubseed_setup.exe`, and its signature, `pubseed_setup.exe.minisig`, which [minisign](https://jedisct1.github.io/minisign/) makes with the release key.
+
+The signature proves the setup program came from Pubseed's developers and hasn't been changed since. It uses a pair of keys: the private key, kept in `%USERPROFILE%\.minisign\pubseed.key`, makes signatures, and the public key in `installer\minisign.pub`, which is built into the program, can only check them. Pubseed downloads both files and only installs an update whose signature matches, so a setup program that was swapped or tampered with is never run. This isn't Windows code signing, and it doesn't stop SmartScreen warnings.
+
+Sign the setup program after its final build, since rebuilding it means signing again. In PowerShell:
 
 ```
-minisign -Sm target\installer\pubseed_setup.exe -s %USERPROFILE%\.minisign\pubseed.key
+minisign -Sm target\installer\pubseed_setup.exe -s $env:USERPROFILE\.minisign\pubseed.key
 ```
 
-Pubseed only installs an update whose signature matches the public key in `installer\minisign.pub`, which is built into the program. The release notes are shown in the update dialog.
+If the key has a password, minisign asks for it. To check the signature against the public key:
+
+```
+minisign -Vm target\installer\pubseed_setup.exe -p installer\minisign.pub
+```
+
+It should say "Signature and comment signature verified". The release notes are shown in the update dialog.
+
+Keep a backup of `pubseed.key` and its password somewhere safe, and never put the key in the repository. Without it, no update can be signed that installed copies of Pubseed will accept: a new key would have to be built into a new version, and everyone would have to install that version by hand.
 
 `cargo test` runs the offline tests. A couple of tests talk to the real AudioPub site and play audio, so they're skipped by default; run them with `cargo test -- --ignored`.
 
