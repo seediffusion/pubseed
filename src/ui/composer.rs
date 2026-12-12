@@ -212,6 +212,18 @@ pub fn open(app: &Rc<App>) {
     composer.from.set_focus();
 }
 
+/// Closes the window, if it's open, before Pubseed exits. It asks before
+/// throwing a draft away. False if it stayed open.
+pub fn close(app: &App) -> bool {
+    let composer = app.composer.borrow().clone();
+    if let Some(composer) = composer {
+        composer.frame.show(true);
+        composer.frame.raise();
+        composer.frame.close(false);
+    }
+    app.composer.borrow().is_none()
+}
+
 impl Composer {
     fn uses_file(&self) -> bool {
         self.from.get_selection() == Some(FROM_FILE)

@@ -476,8 +476,10 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
         }
         ID_SETTINGS => dialogs::settings(app),
         ID_EXIT => {
-            // Forced, so it exits without asking.
-            app.w.frame.close(true);
+            // Forced, so it doesn't ask whether to keep running.
+            if composer::close(app) {
+                app.w.frame.close(true);
+            }
         }
         ID_TAB_FIRST..=6013 => app.select_tab((id - ID_TAB_FIRST) as usize),
         ID_REFRESH => {
@@ -885,7 +887,7 @@ fn may_exit(app: &App) -> bool {
         app.visibility.hide();
         app.show_tray(true);
     }
-    action == Some(CloseAction::Exit)
+    action == Some(CloseAction::Exit) && composer::close(app)
 }
 
 /// Exit on the notification area icon's menu. It waits for the menu to close,
