@@ -24,6 +24,15 @@ pub enum SpeechOutput {
     Voice,
 }
 
+/// What closing the window does.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
+pub enum CloseAction {
+    #[default]
+    Ask,
+    KeepRunning,
+    Exit,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
@@ -45,6 +54,7 @@ pub struct Config {
     pub save_folder: String,
     /// Whether to look for a new version each time Pubseed starts.
     pub check_for_updates: bool,
+    pub close_action: CloseAction,
     /// Changes to the global hotkeys' keys; see `ui::hotkeys`.
     pub hotkeys: std::collections::BTreeMap<String, String>,
     /// The sounds' volume, in percent.
@@ -69,6 +79,7 @@ impl Default for Config {
             speed: 1.0,
             save_folder: String::new(),
             check_for_updates: true,
+            close_action: CloseAction::Ask,
             hotkeys: crate::ui::hotkeys::defaults(),
             sounds_volume: 80,
             sounds: std::collections::BTreeMap::new(),

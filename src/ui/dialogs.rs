@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::acc;
-use crate::config::Appearance;
+use crate::config::{Appearance, CloseAction};
 use crate::sounds::SOUNDS;
 
 const SKIP_CHOICES: [u32; 4] = [5, 10, 15, 30];
@@ -48,6 +48,54 @@ pub fn open_link(app: &App, url: &str) {
     {
         app.notify("Couldn't open the link");
     }
+}
+
+/// Asks whether closing the window keeps Pubseed running or exits, as Ramblio
+/// does, and remembers the answer if told to. `None` if cancelled.
+pub fn ask_close(app: &App) -> Option<CloseAction> {
+    let form = Form::new(app, "Close Pubseed");
+    form.label(
+        "Keep Pubseed running in the notification area? Anything playing keeps going.",
+    );
+    let remember = CheckBox::builder(&form.panel)
+        .with_label("Don't ask again")
+        .build();
+    let row = BoxSizer::builder(Orientation::Horizontal).build();
+    let button = |label: &str, id| {
+        let button = Button::builder(&form.panel)
+            .with_label(label)
+            .with_id(id)
+            .build();
+        row.add(&button, 0, SizerFlag::All, 8);
+        button
+    };
+    let keep = button("&Keep running", ID_YES);
+    let exit = button("E&xit", ID_NO);
+    button("Cancel", ID_CANCEL);
+    let dialog = form.dialog;
+    keep.on_click(move |_| dialog.end_modal(ID_YES));
+    exit.on_click(move |_| dialog.end_modal(ID_NO));
+    keep.set_default();
+    form.sizer.add(&remember, 0, SizerFlag::All, 8);
+    form.sizer.add_sizer(&row, 0, SizerFlag::AlignRight, 0);
+    form.panel.set_sizer(form.sizer, true);
+    let outer = BoxSizer::builder(Orientation::Vertical).build();
+    outer.add(&form.panel, 1, SizerFlag::Expand, 0);
+    dialog.set_sizer_and_fit(outer, true);
+    keep.set_focus();
+    let action = match app.modal(|| dialog.show_modal()) {
+        ID_YES => Some(CloseAction::KeepRunning),
+        ID_NO => Some(CloseAction::Exit),
+        _ => None,
+    };
+    if let Some(action) = action
+        && remember.get_value()
+    {
+        app.cfg.borrow_mut().close_action = action;
+        app.cfg.borrow().save();
+    }
+    dialog.destroy();
+    action
 }
 
 pub fn search(app: &Rc<App>) {
@@ -223,6 +271,11 @@ pub fn settings(app: &Rc<App>) {
             .position(|seconds| *seconds == cfg.skip_seconds)
             .unwrap_or(1),
     );
+    let close_action = form.choice(
+        "When I close the window",
+        names(&["Ask me", "Keep Pubseed running", "Exit Pubseed"]),
+        cfg.close_action as usize,
+    );
     let read_chat = CheckBox::builder(&form.panel)
         .with_label("Read live chat messages aloud")
         .build();
@@ -361,6 +414,8 @@ pub fn settings(app: &Rc<App>) {
         cfg.appearance = [Appearance::System, Appearance::Light, Appearance::Dark]
             [appearance.get_selection().unwrap_or(0).min(2) as usize];
         cfg.skip_seconds = SKIP_CHOICES[skip.get_selection().unwrap_or(1).min(3) as usize];
+        cfg.close_action = [CloseAction::Ask, CloseAction::KeepRunning, CloseAction::Exit]
+            [close_action.get_selection().unwrap_or(0).min(2) as usize];
         cfg.read_chat = read_chat.get_value();
         cfg.check_for_updates = check_updates.get_value();
         cfg.speech_output = if output.get_selection() == Some(1) {

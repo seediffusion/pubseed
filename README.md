@@ -37,7 +37,7 @@ When you join a live stream, its audio starts playing and the Live tab turns int
 | Ctrl+F | Search |
 | Ctrl+N | New audio |
 | Ctrl+, | Settings |
-| Ctrl+Q | Exit |
+| Ctrl+Q | Exit. Alt+F4 asks whether to exit or keep running in the notification area |
 | Ctrl+P | Play or pause |
 | Ctrl+. | Stop |
 | Alt+Shift+Left and Right | Skip back and forward |

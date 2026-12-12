@@ -26,6 +26,8 @@ Pubseed works with NVDA, JAWS and Narrator. Things it tells you, like "Paused" o
 
 The window has four tabs: Home, Subscriptions, Live and Notifications. Ctrl+1 to Ctrl+4 go straight to each one. The Notifications tab shows how many notifications you haven't read. Pubseed only runs once: starting it again while it's open brings its window to the front.
 
+Closing the window, with Alt+F4 or its close button, asks whether to keep Pubseed running in the notification area or exit. Escape or Cancel leaves the window open. Check "Don't ask again" to have it do the same every time; you can change that in Settings. While it's running with no window, anything playing keeps going, and you can bring the window back with Ctrl+Alt+Shift+A, Pubseed's icon in the notification area, or by starting Pubseed again. File, Exit (Ctrl+Q) always exits without asking.
+
 The window is split into regions: the tabs, the page you're on, and the player, which appears at the bottom once something is playing. F6 moves to the next region and Shift+F6 to the previous one.
 
 Pages open inside the tab you're on, much like a web browser. Opening an audio, a person's profile or your favorites puts a new page on top, and Escape or Alt+Left takes you back to the page before. F5 loads the page again.
@@ -120,6 +122,7 @@ File, Settings (Ctrl+Comma) has:
 
 - **Appearance:** light, dark, or the same as Windows. This takes effect the next time you start Pubseed.
 - **Skip back and forward by:** how far the skip keys move.
+- **When I close the window:** ask, keep Pubseed running in the notification area, or exit.
 - **Read live chat messages aloud:** the same as Ctrl+Shift+R.
 - **Check for updates when Pubseed starts:** on unless you turn it off. Help, Check for updates works either way.
 - **Sounds volume** and **Sounds:** see [Sounds](#sounds).

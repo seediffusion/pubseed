@@ -10,7 +10,7 @@ pub mod pages;
 pub mod playback;
 
 use crate::api::{Api, Audio, Source, Stream, User};
-use crate::config::{Config, SpeechOutput};
+use crate::config::{CloseAction, Config, SpeechOutput};
 use crate::player::Player;
 use crate::speech;
 use pages::{Kind, Page};
@@ -20,6 +20,7 @@ use ship_shape::ui::CheckTrigger;
 use wx_utils::tray::{Tray, Visibility};
 use ship_shape::{UpdateChannel, UpdaterConfig};
 use std::sync::Arc;
+use windows::Win32::UI::WindowsAndMessaging::InSendMessage;
 use wxdragon::prelude::*;
 
 pub const TAB_HOME: usize = 0;
@@ -475,7 +476,8 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
         }
         ID_SETTINGS => dialogs::settings(app),
         ID_EXIT => {
-            app.w.frame.close(false);
+            // Forced, so it exits without asking.
+            app.w.frame.close(true);
         }
         ID_TAB_FIRST..=6013 => app.select_tab((id - ID_TAB_FIRST) as usize),
         ID_REFRESH => {
@@ -779,6 +781,14 @@ pub fn build(cfg: Config) {
     });
     frame.on_close(move |event| {
         if let Some(app) = self::app() {
+            if let WindowEventData::General(e) = &event
+                && e.can_veto()
+                && !may_exit(&app)
+            {
+                e.veto();
+                event.skip(false);
+                return;
+            }
             if let Some(timer) = app.timer.borrow_mut().take() {
                 timer.stop();
             }
@@ -788,6 +798,10 @@ pub fn build(cfg: Config) {
             }
             app.player.borrow_mut().stop();
             app.cfg.borrow().save();
+            // The icon keeps Pubseed running, unseen, if it outlives the window.
+            if let Some(tray) = app.tray.borrow_mut().take() {
+                tray.remove();
+            }
         }
         APP.with(|slot| *slot.borrow_mut() = None);
         event.skip(true);
@@ -829,13 +843,7 @@ pub fn build(cfg: Config) {
         .on_click(bring_to_front)
         .on_show_hide(bring_to_front)
         .build(&frame);
-    tray.on_exit(|| {
-        if let Some(app) = self::app() {
-            // Dialogs first: closing the window under one upsets wxWidgets.
-            while app.visibility.close_dialog() {}
-            app.w.frame.close(true);
-        }
-    });
+    tray.on_exit(exit_from_tray);
     tray.hide();
     *app.tray.borrow_mut() = Some(tray);
     hotkeys::register(&app, false);
@@ -858,6 +866,42 @@ pub fn bring_to_front() {
     if let Some(app) = app() {
         app.come_forward();
     }
+}
+
+/// Whether closing the window exits. Otherwise it's been hidden, or the user
+/// changed their mind.
+fn may_exit(app: &App) -> bool {
+    // Windows shutting down and setup programs close Pubseed by sending it a
+    // message from another process, and shouldn't be kept waiting for an answer.
+    if unsafe { InSendMessage() }.as_bool() {
+        return true;
+    }
+    let chosen = app.cfg.borrow().close_action;
+    let action = match chosen {
+        CloseAction::Ask => dialogs::ask_close(app),
+        action => Some(action),
+    };
+    if action == Some(CloseAction::KeepRunning) {
+        app.visibility.hide();
+        app.show_tray(true);
+    }
+    action == Some(CloseAction::Exit)
+}
+
+/// Exit on the notification area icon's menu. It waits for the menu to close,
+/// since closing the window removes the icon the menu belongs to.
+fn exit_from_tray() {
+    wx_utils::post_to_ui(|| {
+        let Some(app) = app() else { return };
+        // Closing the window under a dialog upsets wxWidgets, and would lose
+        // an audio that isn't published yet.
+        if app.visibility.has_dialog() || app.composer.borrow().is_some() {
+            app.come_forward();
+            app.notify("Close the window that's open, then exit.");
+        } else {
+            app.w.frame.close(true);
+        }
+    });
 }
 
 /// Sets a tab's label, with a count after it when there is one.
