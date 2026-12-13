@@ -20,6 +20,7 @@ use ship_shape::ui::CheckTrigger;
 use wx_utils::tray::{Tray, Visibility};
 use ship_shape::{UpdateChannel, UpdaterConfig};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::UI::WindowsAndMessaging::InSendMessage;
 use wxdragon::prelude::*;
 
@@ -558,9 +559,34 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
 /// `installer/minisign.pub`. An update that it didn't sign is never installed.
 const UPDATE_KEY: &str = "RWTc5uxhW5VKfXYVuKjDhfhfariO437XWLyMUVgmXh9RjV5zMemRapEk";
 
+/// Whether an update is being looked for, offered or downloaded.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
+/// Turns `UPDATING` off when dropped. ship-shape holds it for as long as it's
+/// busy, however that ends.
+struct Updating;
+
+impl Drop for Updating {
+    fn drop(&mut self) {
+        UPDATING.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Looks on GitHub for a newer release. ship-shape shows the dialogs, and
 /// installs the update and starts Pubseed again if the user wants it.
+///
+/// Once the update is ready it's too late to ask about an unpublished audio:
+/// ship-shape ends Pubseed within seconds. So this doesn't start while the New
+/// audio window is open, and that window doesn't open until this is over.
 fn check_for_updates(app: &App, trigger: CheckTrigger) {
+    if app.composer.borrow().is_some() {
+        app.notify("Publish or close your new audio before checking for updates.");
+        return;
+    }
+    if UPDATING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let updating = Updating;
     let config = UpdaterConfig::new(
         "seediffusion/pubseed",
         "pubseed",
@@ -572,11 +598,17 @@ fn check_for_updates(app: &App, trigger: CheckTrigger) {
     // ship-shape starts Pubseed again when it's done, as Ramblio's updates do.
     // Windows still asks for permission when Pubseed is installed for everyone.
     .with_installer_args(["/verysilent", "/suppressmsgboxes", "/norestart"]);
-    ship_shape::ui::run_update_check(
+    ship_shape::ui::run_update_check_with_exit_handler(
         Arc::new(config),
         &app.w.frame,
         UpdateChannel::Stable,
         trigger,
+        move || {
+            let _updating = updating;
+            if let Some(app) = self::app() {
+                app.w.frame.close(true);
+            }
+        },
     );
 }
 

@@ -8,7 +8,7 @@ You can open this page at any time with F1, or from Help, Pubseed help.
 
 ### Installing and updating
 
-Pubseed is installed with its setup program, from the [releases page](https://github.com/seediffusion/pubseed/releases). Pubseed looks for a new version each time it starts, and Help, Check for updates looks straight away. When there is one, it tells you what's new and asks whether to install it. If you say yes, it downloads the update, closes, installs it without any setup windows, and opens again. When Pubseed is installed for everyone on the computer, Windows asks for permission before the update installs. Your settings and sign-in stay as they were.
+Pubseed is installed with its setup program, from the [releases page](https://github.com/seediffusion/pubseed/releases). Pubseed looks for a new version each time it starts, and Help, Check for updates looks straight away. When there is one, it tells you what's new and asks whether to install it. If you say yes, it downloads the update, closes, installs it without any setup windows, and opens again. When Pubseed is installed for everyone on the computer, Windows asks for permission before the update installs. Your settings and sign-in stay as they were. If the New audio window is open, publish or close your audio before checking for updates, so the update can't lose it.
 
 Every update is checked against Pubseed's signature before it's installed, so a file that didn't come from Pubseed's developers is never run. To stop the check at startup, turn off "Check for updates when Pubseed starts" in Settings.
 

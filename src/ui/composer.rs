@@ -73,6 +73,10 @@ pub fn open(app: &Rc<App>) {
         app.notify("Sign in to post audio. Use File, Sign in.");
         return;
     }
+    if super::UPDATING.load(std::sync::atomic::Ordering::Relaxed) {
+        app.notify("Checking for updates. Try again in a moment.");
+        return;
+    }
     let existing = app.composer.borrow().clone();
     if let Some(composer) = existing {
         composer.frame.show(true);
