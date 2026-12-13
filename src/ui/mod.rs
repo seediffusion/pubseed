@@ -21,6 +21,8 @@ use wx_utils::tray::{Tray, Visibility};
 use ship_shape::{UpdateChannel, UpdaterConfig};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::InSendMessage;
 use wxdragon::prelude::*;
 
@@ -580,7 +582,7 @@ impl Drop for Updating {
 /// audio window is open, and that window doesn't open until this is over.
 fn check_for_updates(app: &App, trigger: CheckTrigger) {
     if app.composer.borrow().is_some() {
-        app.notify("Publish or close your new audio before checking for updates.");
+        app.notify("Close the New audio window before checking for updates.");
         return;
     }
     if UPDATING.swap(true, Ordering::Relaxed) {
@@ -927,12 +929,12 @@ fn may_exit(app: &App) -> bool {
 fn exit_from_tray() {
     wx_utils::post_to_ui(|| {
         let Some(app) = app() else { return };
-        // Closing the window under a dialog upsets wxWidgets, and would lose
-        // an audio that isn't published yet.
-        if app.visibility.has_dialog() || app.composer.borrow().is_some() {
+        // Closing the window under a dialog upsets wxWidgets. A dialog disables
+        // the window for as long as it's open, hidden or not.
+        if !unsafe { IsWindowEnabled(HWND(app.w.frame.get_handle() as _)) }.as_bool() {
             app.come_forward();
-            app.notify("Close the window that's open, then exit.");
-        } else {
+            app.notify("Close the dialog that's open, then exit.");
+        } else if composer::close(&app) {
             app.w.frame.close(true);
         }
     });
