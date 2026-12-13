@@ -924,16 +924,21 @@ fn may_exit(app: &App) -> bool {
     action == Some(CloseAction::Exit) && composer::close(app)
 }
 
+/// Whether a window can be used, rather than having a dialog open over it.
+fn enabled(frame: &Frame) -> bool {
+    unsafe { IsWindowEnabled(HWND(frame.get_handle() as _)) }.as_bool()
+}
+
 /// Exit on the notification area icon's menu. It waits for the menu to close,
 /// since closing the window removes the icon the menu belongs to.
 fn exit_from_tray() {
     wx_utils::post_to_ui(|| {
         let Some(app) = app() else { return };
-        // Closing the window under a dialog upsets wxWidgets. A dialog disables
-        // the window for as long as it's open, hidden or not.
-        if !unsafe { IsWindowEnabled(HWND(app.w.frame.get_handle() as _)) }.as_bool() {
+        // Closing a window under its dialog upsets wxWidgets. A dialog disables
+        // the window it's over, and any others that aren't hidden.
+        if !enabled(&app.w.frame) || composer::in_dialog(&app) {
             app.come_forward();
-            app.notify("Close the dialog that's open, then exit.");
+            app.notify("Close the dialog that's open, then press Ctrl+Q to exit.");
         } else if composer::close(&app) {
             app.w.frame.close(true);
         }

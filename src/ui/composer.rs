@@ -228,6 +228,14 @@ pub fn close(app: &App) -> bool {
     app.composer.borrow().is_none()
 }
 
+/// Whether a dialog is open over the window, which disables it.
+pub fn in_dialog(app: &App) -> bool {
+    app.composer
+        .borrow()
+        .as_ref()
+        .is_some_and(|composer| !enabled(&composer.frame))
+}
+
 impl Composer {
     fn uses_file(&self) -> bool {
         self.from.get_selection() == Some(FROM_FILE)

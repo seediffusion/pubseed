@@ -201,8 +201,8 @@ pub struct Page {
 
 impl Page {
     fn selected(&self) -> Option<usize> {
-        let index = self.list.selected_index()?;
-        (index < self.st.borrow().items.len()).then_some(index)
+        let id = self.list.selected()?;
+        self.st.borrow().items.iter().position(|item| item.id() == id)
     }
 
     fn selected_item(&self) -> Option<Item> {
@@ -308,6 +308,9 @@ fn with_page(id: u64, action: impl FnOnce(&Rc<App>, &Rc<Page>)) {
 pub fn open(app: &Rc<App>, tab: usize, kind: Kind) -> Rc<Page> {
     let id = app.new_page_id();
     let panel = Panel::builder(&app.w.tab_panels[tab]).build();
+    // Hidden until it's built: a quiet list can't be made in a window that's
+    // already showing.
+    panel.hide();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
     let label = |text: &str| {
         let label = StaticText::builder(&panel).with_label(text).build();
@@ -431,6 +434,7 @@ pub fn open(app: &Rc<App>, tab: usize, kind: Kind) -> Rc<Page> {
     });
     page.refill(None);
     let visible = tab == app.current_tab();
+    page.panel.show(true);
     app.push(page.clone());
     if visible {
         ensure_loaded(app, &page);
@@ -533,6 +537,16 @@ pub fn check_feed(app: &Rc<App>) {
     );
 }
 
+/// Adds the items that aren't there yet. New posts push older ones onto the
+/// next page, so the site can send one again when more are loaded.
+fn add_new(items: &mut Vec<Item>, more: impl Iterator<Item = Item>) {
+    for item in more {
+        if !items.iter().any(|old| old.id() == item.id()) {
+            items.push(item);
+        }
+    }
+}
+
 fn flatten(comments: Vec<Comment>, depth: usize, into: &mut Vec<Item>) {
     for mut comment in comments {
         let replies = comment.replies.take().unwrap_or_default();
@@ -593,9 +607,11 @@ pub fn load(app: &Rc<App>, page: &Rc<Page>, more: bool) {
                                 st.told_new = false;
                             }
                             let before = st.items.len();
-                            st.items
-                                .extend(listing.streams.into_iter().map(Item::Stream));
-                            st.items.extend(listing.audios.into_iter().map(Item::Audio));
+                            add_new(
+                                &mut st.items,
+                                (listing.streams.into_iter().map(Item::Stream))
+                                    .chain(listing.audios.into_iter().map(Item::Audio)),
+                            );
                             st.has_more = listing.has_more;
                             st.next_page = number + 1;
                             if let Some(profile) = listing.profile {
@@ -1517,6 +1533,19 @@ mod tests {
         assert_eq!(parent_of(&items, 2), Some(1));
         assert_eq!(parent_of(&items, 3), Some(0));
         assert_eq!(parent_of(&items, 4), None);
+    }
+
+    #[test]
+    fn a_post_sent_twice_is_listed_once() {
+        let audio = |id: &str| {
+            Item::Audio(Audio {
+                id: id.to_string(),
+                ..Audio::default()
+            })
+        };
+        let mut items = vec![audio("a"), audio("b")];
+        add_new(&mut items, [audio("b"), audio("c")].into_iter());
+        assert_eq!(items.iter().map(Item::id).collect::<Vec<_>>(), ["a", "b", "c"]);
     }
 
     #[test]

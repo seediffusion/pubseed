@@ -5,7 +5,9 @@
 
 use crate::api::{Api, Result};
 use crate::stretch::Stretch;
+use rodio::mixer::Mixer;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::windows::fs::FileExt;
@@ -165,9 +167,25 @@ pub fn open(api: &Api, urls: &[String], live: bool) -> Result<Decoded> {
     Err(last_error)
 }
 
+/// Plays `source` in place of whatever `sink` was playing.
+///
+/// Each audio has a sink of its own. rodio works out the sample rate and
+/// channels of what it's converting only at the end of a span, and the
+/// stretcher has no spans, so in a shared sink every audio after the first
+/// would be played at the first one's rate.
+fn play_on(sink: &mut Option<rodio::Player>, mixer: &Mixer, source: impl Source + Send + 'static) {
+    let (player, output) = rodio::Player::new();
+    player.append(source);
+    mixer.add(output);
+    *sink = Some(player);
+}
+
 pub struct Player {
-    _device: Option<MixerDeviceSink>,
+    device: Option<MixerDeviceSink>,
+    /// What the audio playing goes through; `None` when nothing is.
     sink: Option<rodio::Player>,
+    /// The volume, in percent.
+    volume: Cell<u32>,
     /// Bumped by every `begin`, so a decoder that arrives late is dropped.
     generation: u64,
     started: bool,
@@ -182,22 +200,17 @@ pub struct Player {
 
 impl Player {
     pub fn new(volume: u32, speed: f32) -> Self {
-        let device = DeviceSinkBuilder::open_default_sink().ok();
-        let sink = device
-            .as_ref()
-            .map(|device| rodio::Player::connect_new(device.mixer()));
-        let player = Self {
-            _device: device,
-            sink,
+        Self {
+            device: DeviceSinkBuilder::open_default_sink().ok(),
+            sink: None,
+            volume: Cell::new(volume),
             generation: 0,
             started: false,
             duration: None,
             speed: Arc::new(AtomicU32::new(speed.to_bits())),
             position_ms: Arc::new(AtomicU64::new(0)),
             stretched: false,
-        };
-        player.set_volume(volume);
-        player
+        }
     }
 
     /// Stops whatever is playing and returns the ticket for the next `start`.
@@ -211,22 +224,20 @@ impl Player {
         if ticket != self.generation {
             return Ok(false);
         }
-        let sink = self
-            .sink
+        let mixer = self
+            .device
             .as_ref()
-            .ok_or("No audio output device was found")?;
+            .ok_or("No audio output device was found")?
+            .mixer();
         self.duration = decoded.total_duration();
         self.stretched = !live;
         if live {
-            sink.append(decoded);
+            play_on(&mut self.sink, mixer, decoded);
         } else {
-            sink.append(Stretch::new(
-                decoded,
-                self.speed.clone(),
-                self.position_ms.clone(),
-            ));
+            let stretch = Stretch::new(decoded, self.speed.clone(), self.position_ms.clone());
+            play_on(&mut self.sink, mixer, stretch);
         }
-        sink.play();
+        self.set_volume(self.volume.get());
         self.started = true;
         Ok(true)
     }
@@ -239,9 +250,8 @@ impl Player {
         self.generation += 1;
         self.started = false;
         self.duration = None;
-        if let Some(sink) = &self.sink {
-            sink.clear();
-        }
+        // Dropping a sink stops it.
+        self.sink = None;
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -286,6 +296,7 @@ impl Player {
     }
 
     pub fn set_volume(&self, percent: u32) {
+        self.volume.set(percent);
         if let Some(sink) = &self.sink {
             sink.set_volume(percent.min(100) as f32 / 100.0);
         }
@@ -296,6 +307,37 @@ impl Player {
 mod tests {
     use super::*;
     use crate::api::Source as Feed;
+    use rodio::source::SineWave;
+
+    /// A second of a 440 Hz tone, as a speed-changed audio of this format.
+    fn tone(channels: u16, rate: u32) -> impl Source + Send + 'static {
+        let (channels, rate) = (channels.try_into().unwrap(), rate.try_into().unwrap());
+        let tone = SineWave::new(440.0).take_duration(Duration::from_secs(1));
+        Stretch::new(
+            rodio::source::UniformSourceIterator::new(tone, channels, rate),
+            Arc::new(AtomicU32::new(1.0f32.to_bits())),
+            Arc::new(AtomicU64::new(0)),
+        )
+    }
+
+    /// Audios played one after another each keep their own pitch, whatever
+    /// the sample rate and channels of the one before.
+    #[test]
+    fn each_audio_keeps_its_pitch() {
+        let (mixer, mut output) = rodio::mixer::mixer(2.try_into().unwrap(), 48_000.try_into().unwrap());
+        // Silence underneath, as a mixer with nothing in it ends.
+        mixer.add(rodio::source::Zero::new(2.try_into().unwrap(), 48_000.try_into().unwrap()));
+        let mut sink = None;
+        for (channels, rate) in [(2, 44_100), (2, 48_000), (1, 22_050), (2, 48_000), (1, 44_100)] {
+            play_on(&mut sink, &mixer, tone(channels, rate));
+            // Half a second, once the tone is under way.
+            let left: Vec<f32> = output.by_ref().skip(9_600).step_by(2).take(24_000).collect();
+            let cycles = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+            assert!((218..=222).contains(&cycles), "{channels} channels at {rate} Hz: {} Hz", cycles * 2);
+            sink = None;
+            output.by_ref().take(9_600).for_each(drop);
+        }
+    }
 
     /// Downloads and decodes the newest audio on the real site.
     /// Run with `cargo test live_site -- --ignored`.
