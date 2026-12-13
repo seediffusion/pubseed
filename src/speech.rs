@@ -1,9 +1,11 @@
 //! Speech: through the running screen reader, or through an installed voice.
 //!
-//! The screen reader is reached with UI Automation notification events raised
-//! from the main window (the approach Pubsplash uses), which NVDA, JAWS and
-//! Narrator all speak without any extra DLLs. Voices are SAPI voices.
+//! NVDA and JAWS are spoken to directly, through Prism, so they speak whatever
+//! program is in front. Narrator is reached with UI Automation notification
+//! events raised from the main window (the approach Pubsplash uses). Voices
+//! are SAPI voices.
 
+use prismer::{Backend, BackendId, Features, Prism};
 use std::cell::RefCell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Media::Speech::{
@@ -20,7 +22,9 @@ use windows::Win32::UI::Accessibility::{
     UiaRaiseNotificationEvent, UiaReturnRawElementProvider, UiaRootObjectId,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::WM_GETOBJECT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId, WM_GETOBJECT,
+};
 use windows::core::{BSTR, Error, IUnknown, PCWSTR, Result, implement};
 
 const VOICE_CATEGORIES: [&str; 2] = [
@@ -28,7 +32,15 @@ const VOICE_CATEGORIES: [&str; 2] = [
     r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices",
 ];
 
+/// The screen readers Prism is asked for. Its own choice of the best one would
+/// fall back to a Windows voice, and talk to people who don't use a screen reader.
+const READERS: [BackendId; 2] = [BackendId::NVDA, BackendId::JAWS];
+
 thread_local! {
+    /// Prism, kept for as long as Pubseed runs; `None` if it couldn't start.
+    static PRISM: Option<&'static Prism> = Prism::new().ok().map(|prism| &*Box::leak(Box::new(prism)));
+    /// The screen reader last spoken to.
+    static READER: RefCell<Option<Backend<'static>>> = const { RefCell::new(None) };
     static PROVIDER: RefCell<Option<IRawElementProviderSimple>> = const { RefCell::new(None) };
     static VOICE: RefCell<Option<ISpVoice>> = const { RefCell::new(None) };
     /// The name of the voice `VOICE` was last set to; empty for the default.
@@ -96,9 +108,13 @@ pub fn install(frame_hwnd: *mut std::ffi::c_void) {
     }
 }
 
-/// Speaks through the screen reader. `interrupt` replaces anything Pubseed
-/// said before; otherwise messages queue up, as chat needs.
+/// Speaks through the screen reader, whichever program is in front.
+/// `interrupt` cuts off what it was saying; otherwise messages queue up, as
+/// chat needs.
 pub fn announce(text: &str, interrupt: bool) {
+    if tell_reader(text, interrupt) {
+        return;
+    }
     PROVIDER.with(|p| {
         if let Some(provider) = p.borrow().as_ref() {
             let processing = if interrupt {
@@ -117,6 +133,42 @@ pub fn announce(text: &str, interrupt: bool) {
             }
         }
     });
+}
+
+/// Whether the window in front is one of Pubseed's.
+pub fn in_front() -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+    process == std::process::id()
+}
+
+/// Speaks through NVDA or JAWS. Returns false if neither is running.
+fn tell_reader(text: &str, interrupt: bool) -> bool {
+    let say = |reader: &Backend| {
+        // JAWS can't be told from its answer to have been closed.
+        let said = reader.supports(Features::IS_SUPPORTED_AT_RUNTIME)
+            && reader.speak(text, interrupt).is_ok();
+        if said {
+            // There may be no braille display, which is fine.
+            let _ = reader.braille(text);
+        }
+        said
+    };
+    READER.with(|reader| {
+        let mut reader = reader.borrow_mut();
+        if reader.as_ref().is_some_and(say) {
+            return true;
+        }
+        // Not running, or not the one it was.
+        *reader = PRISM.with(|prism| {
+            let prism = (*prism)?;
+            READERS.iter().find_map(|id| {
+                let reader = prism.create(*id).ok()?;
+                (reader.initialize().is_ok() && say(&reader)).then_some(reader)
+            })
+        });
+        reader.is_some()
+    })
 }
 
 fn wide(text: &str) -> Vec<u16> {

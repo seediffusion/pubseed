@@ -735,7 +735,7 @@ fn load_more_at_end(app: &Rc<App>, page: &Rc<Page>) {
         // Said after the row rather than over it, as Ramblio's comes once
         // it has asked for more and found none.
         app.w.status.set_status_text("No more audios", 0);
-        crate::speech::announce("No more audios", false);
+        app.announce("No more audios", false);
     }
 }
 
@@ -1509,8 +1509,15 @@ pub fn poll_unread(app: &Rc<App>) {
                     // The first count after starting is only remembered, so
                     // notifications that were already there make no sound.
                     let before = LAST_UNREAD.with(|last| last.replace(Some(count)));
-                    if before.is_some_and(|before| count > before) {
+                    let new = count - before.unwrap_or(count);
+                    if new > 0 {
                         app.sound("app/new-notification");
+                        // What they say can't be read out: the site marks them
+                        // all read when they're fetched.
+                        app.notify(&match new {
+                            1 => "New notification".to_string(),
+                            _ => format!("{new} new notifications"),
+                        });
                     }
                     set_tab_count(app, TAB_NOTIFICATIONS, count);
                 }

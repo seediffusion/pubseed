@@ -51,6 +51,11 @@ https://www.wxwidgets.org
 Audio is decoded by Symphonia, used through rodio. Symphonia is licensed under the Mozilla Public License 2.0, and Pubseed uses it unmodified. Its source is available at:
 https://github.com/pdeljanov/Symphonia
 
+## Prism
+
+Pubseed speaks to NVDA and JAWS through Prism, which is compiled into the program through the prismer crate. Prism is licensed under the Mozilla Public License 2.0, and Pubseed uses it unmodified. Its source, with the licences and notices of the projects it includes in turn, is available at:
+https://github.com/ethindp/prism
+
 ## Rust crates
 
 Pubseed depends on a number of other Rust crates, listed in `Cargo.toml` and `Cargo.lock`. Each is used under its own licence, almost all of them MIT, Apache-2.0, or a choice between the two. Where a crate offers more than one licence, Pubseed uses it under MIT or Apache-2.0.

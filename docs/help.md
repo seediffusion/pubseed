@@ -18,7 +18,7 @@ You can browse and listen without an account. To comment, favorite, subscribe, p
 
 ### Your screen reader
 
-Pubseed works with NVDA, JAWS and Narrator. Things it tells you, like "Paused" or "Volume 80", are spoken through your screen reader and also shown in the status bar at the bottom of the window, so you can review the last one there. Live chat can be read by your screen reader or by a separate Windows voice; see [Settings](#settings).
+Pubseed works with NVDA, JAWS and Narrator. Things it tells you, like "Paused" or "Volume 80", are spoken through your screen reader and also shown in the status bar at the bottom of the window, so you can review the last one there. With NVDA and JAWS, that works while you're in another program too, such as when a chat message or a new notification arrives; it waits for your screen reader to finish what it's saying. Announcements and live chat can each be read by one of the voices installed in Windows instead, whether or not you use a screen reader; see [Settings](#settings).
 
 ## Finding your way around
 
@@ -126,7 +126,7 @@ File, Settings (Ctrl+Comma) has:
 - **Read live chat messages aloud:** the same as Ctrl+Shift+R.
 - **Check for updates when Pubseed starts:** on unless you turn it off. Help, Check for updates works either way.
 - **Sounds volume** and **Sounds:** see [Sounds](#sounds).
-- **Read chat with:** your screen reader, or one of the voices installed in Windows. A separate voice keeps chat from interrupting your screen reader. If you choose a voice, you can pick which one, set how fast it talks, and try it out with Test the voice.
+- **Read announcements with** and **Read chat with:** your screen reader, or one of the voices installed in Windows. A separate voice keeps chat from interrupting your screen reader. If you choose a voice for either, you can pick which one, set how fast it talks, and try it out with Test the voice. Both use the same voice.
 
 Settings are kept in `%APPDATA%\pubseed\settings.json`.
 
@@ -136,7 +136,7 @@ Pubseed plays a sound when something happens that you might want to know about w
 
 | Sound | When it plays | File |
 | --- | --- | --- |
-| New notification | A notification arrives | `app\new-notification` |
+| New notification | A notification arrives, which is also read out | `app\new-notification` |
 | New audio | The feed you're on has new posts | `app\new-audio` |
 | A stream has gone live | The Live tab has a new stream | `app\live-alert` |
 | Chat message | Someone writes in the stream you're in | `live\chat` |

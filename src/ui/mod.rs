@@ -189,7 +189,7 @@ impl App {
     /// Tells the user something: in the status bar, and through the screen reader.
     pub fn notify(&self, text: &str) {
         self.w.status.set_status_text(text, 0);
-        speech::announce(text, true);
+        self.announce(text, true);
         *self.last_said.borrow_mut() = text.to_string();
     }
 
@@ -205,12 +205,24 @@ impl App {
         }
     }
 
-    /// Reads a chat message with whichever output Settings chose.
+    /// Reads an announcement with whichever output Settings chose for them.
+    /// `interrupt` cuts off what was being said, unless the user is in another
+    /// program.
+    pub fn announce(&self, text: &str, interrupt: bool) {
+        self.say_with(self.cfg.borrow().announce_with, text, interrupt);
+    }
+
+    /// Reads a chat message with whichever output Settings chose for chat.
     pub fn speak(&self, text: &str) {
+        self.say_with(self.cfg.borrow().speech_output, text, false);
+    }
+
+    fn say_with(&self, output: SpeechOutput, text: &str, interrupt: bool) {
         let cfg = self.cfg.borrow();
-        match cfg.speech_output {
-            SpeechOutput::ScreenReader => speech::announce(text, false),
-            SpeechOutput::Voice => speech::say(&cfg.voice, cfg.voice_rate, text, false),
+        let interrupt = interrupt && speech::in_front();
+        match output {
+            SpeechOutput::ScreenReader => speech::announce(text, interrupt),
+            SpeechOutput::Voice => speech::say(&cfg.voice, cfg.voice_rate, text, interrupt),
         }
     }
 

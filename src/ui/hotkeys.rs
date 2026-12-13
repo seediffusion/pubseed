@@ -138,7 +138,7 @@ fn run(app: &Rc<App>, action: Action) {
         Action::Previous => playback::step_queue(app, -1),
         Action::ReadLast => {
             let last = app.last_said.borrow().clone();
-            speech::announce(if last.is_empty() { "Nothing yet" } else { &last }, true);
+            app.announce(if last.is_empty() { "Nothing yet" } else { &last }, true);
         }
     }
 }

@@ -286,11 +286,13 @@ pub fn settings(app: &Rc<App>) {
         .build();
     check_updates.set_value(cfg.check_for_updates);
     form.sizer.add(&check_updates, 0, SizerFlag::All, 8);
-    let output = form.choice(
-        "Read chat with",
-        names(&["Your screen reader", "An installed voice"]),
-        cfg.speech_output as usize,
+    let outputs = || names(&["Your screen reader", "An installed voice"]);
+    let announce_with = form.choice(
+        "Read announcements with",
+        outputs(),
+        cfg.announce_with as usize,
     );
+    let output = form.choice("Read chat with", outputs(), cfg.speech_output as usize);
     let installed = speech::voices();
     let mut voice_names = vec!["Windows default voice".to_string()];
     voice_names.extend(installed.iter().cloned());
@@ -330,7 +332,7 @@ pub fn settings(app: &Rc<App>) {
             speech::say(
                 &chosen_voice(&voice),
                 rate.value(),
-                "This is how chat messages will sound.",
+                "This is how the voice will sound.",
                 true,
             );
         });
@@ -418,11 +420,12 @@ pub fn settings(app: &Rc<App>) {
             [close_action.get_selection().unwrap_or(0).min(2) as usize];
         cfg.read_chat = read_chat.get_value();
         cfg.check_for_updates = check_updates.get_value();
-        cfg.speech_output = if output.get_selection() == Some(1) {
-            SpeechOutput::Voice
-        } else {
-            SpeechOutput::ScreenReader
+        let chosen = |choice: &Choice| match choice.get_selection() {
+            Some(1) => SpeechOutput::Voice,
+            _ => SpeechOutput::ScreenReader,
         };
+        cfg.announce_with = chosen(&announce_with);
+        cfg.speech_output = chosen(&output);
         cfg.voice = chosen_voice(&voice);
         cfg.voice_rate = rate.value();
         cfg.sounds_volume = sounds_volume.value() as u32;

@@ -82,7 +82,7 @@ You'll need:
 - Windows 10 or 11
 - A recent stable Rust toolchain (the project uses the 2024 edition)
 - Visual Studio Build Tools with the C++ workload
-- CMake
+- CMake, 4.2 or later if you have Visual Studio 2026. If another CMake comes first on your PATH, set the `CMAKE` environment variable to the right `cmake.exe`
 - LLVM, for the libclang that wxDragon uses to generate its bindings
 - Ninja, which isn't strictly required but makes the wxWidgets build a lot faster
 
