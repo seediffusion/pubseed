@@ -22,8 +22,8 @@ use ship_shape::{UpdateChannel, UpdaterConfig};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-use windows::Win32::UI::WindowsAndMessaging::InSendMessage;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{InSendMessage, IsChild, IsWindow};
 use wxdragon::prelude::*;
 
 pub const TAB_HOME: usize = 0;
@@ -335,7 +335,6 @@ impl App {
         }
     }
 
-    /// Runs one of our modal dialogs, so Escape inside it is not taken for Back.
     /// Hides the window if it's in front, with an icon in the notification
     /// area to bring it back, and otherwise brings it forward.
     pub fn show_or_hide(&self) {
@@ -359,10 +358,44 @@ impl App {
         }
     }
 
+    /// Runs one of our modal dialogs, so Escape inside it is not taken for Back.
+    ///
+    /// Windows can leave the focus on the tabs when the dialog closes, if the
+    /// window was brought forward while it was open, as starting Pubseed
+    /// again does. So the focus goes back where it was, or to the page's list
+    /// when that's not known, as when the dialog took it before getting here.
     pub fn modal<T>(&self, show: impl FnOnce() -> T) -> T {
+        let frame = HWND(self.w.frame.get_handle() as _);
+        let focused = unsafe { GetFocus() };
+        let focused = unsafe { IsChild(frame, focused) }.as_bool().then_some(focused.0 as isize);
         self.modal.set(self.modal.get() + 1);
         let result = show();
         self.modal.set(self.modal.get() - 1);
+        let tabs = self.w.notebook.get_handle() as isize;
+        let restore = move || {
+            let Some(app) = app() else { return };
+            unsafe {
+                // Taken back only from the tabs: a dialog's command may have
+                // moved it on purpose, as Search does when it opens results.
+                if GetFocus().0 as isize != tabs {
+                    return;
+                }
+                match focused.filter(|f| *f != tabs && IsWindow(Some(HWND(*f as _))).as_bool()) {
+                    Some(f) => {
+                        let _ = SetFocus(Some(HWND(f as _)));
+                    }
+                    None => {
+                        if let Some(page) = app.current() {
+                            page.list.set_focus();
+                        }
+                    }
+                }
+            }
+        };
+        // Some dialogs give the focus away only once wxWidgets deletes them,
+        // when it's next idle and after the callbacks queued then, so it's
+        // done one idle later.
+        wxdragon::call_after(Box::new(move || wx_utils::post_to_ui(restore)));
         result
     }
 
