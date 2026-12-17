@@ -44,6 +44,8 @@ pub struct Config {
     pub skip_seconds: u32,
     pub sort: u32,
     pub read_chat: bool,
+    /// Whether new notifications are read out, apart from their sound.
+    pub announce_notifications: bool,
     /// What reads announcements, such as "Paused".
     pub announce_with: SpeechOutput,
     /// What reads live chat.
@@ -76,6 +78,7 @@ impl Default for Config {
             skip_seconds: 10,
             sort: 0,
             read_chat: true,
+            announce_notifications: true,
             announce_with: SpeechOutput::ScreenReader,
             speech_output: SpeechOutput::ScreenReader,
             voice: String::new(),

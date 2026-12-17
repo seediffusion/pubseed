@@ -950,7 +950,7 @@ fn exit_from_tray() {
         // the window it's over, and any others that aren't hidden.
         if !enabled(&app.w.frame) || composer::in_dialog(&app) {
             app.come_forward();
-            app.notify("Close the dialog that's open, then press Ctrl+Q to exit.");
+            app.notify("Close the dialog that's open, then choose Exit again.");
         } else if composer::close(&app) {
             app.w.frame.close(true);
         }

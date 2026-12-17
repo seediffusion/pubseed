@@ -281,6 +281,11 @@ pub fn settings(app: &Rc<App>) {
         .build();
     read_chat.set_value(cfg.read_chat);
     form.sizer.add(&read_chat, 0, SizerFlag::All, 8);
+    let announce_notifications = CheckBox::builder(&form.panel)
+        .with_label("Announce new notifications")
+        .build();
+    announce_notifications.set_value(cfg.announce_notifications);
+    form.sizer.add(&announce_notifications, 0, SizerFlag::All, 8);
     let check_updates = CheckBox::builder(&form.panel)
         .with_label("Check for updates when Pubseed starts")
         .build();
@@ -419,6 +424,7 @@ pub fn settings(app: &Rc<App>) {
         cfg.close_action = [CloseAction::Ask, CloseAction::KeepRunning, CloseAction::Exit]
             [close_action.get_selection().unwrap_or(0).min(2) as usize];
         cfg.read_chat = read_chat.get_value();
+        cfg.announce_notifications = announce_notifications.get_value();
         cfg.check_for_updates = check_updates.get_value();
         let chosen = |choice: &Choice| match choice.get_selection() {
             Some(1) => SpeechOutput::Voice,

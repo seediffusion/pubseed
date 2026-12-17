@@ -1512,8 +1512,10 @@ pub fn poll_unread(app: &Rc<App>) {
                     let new = count - before.unwrap_or(count);
                     if new > 0 {
                         app.sound("app/new-notification");
-                        // What they say can't be read out: the site marks them
-                        // all read when they're fetched.
+                    }
+                    // What they say can't be read out: the site marks them
+                    // all read when they're fetched.
+                    if new > 0 && app.cfg.borrow().announce_notifications {
                         app.notify(&match new {
                             1 => "New notification".to_string(),
                             _ => format!("{new} new notifications"),

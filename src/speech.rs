@@ -144,11 +144,13 @@ pub fn in_front() -> bool {
 
 /// Speaks through NVDA or JAWS. Returns false if neither is running.
 fn tell_reader(text: &str, interrupt: bool) -> bool {
+    // On braille, it would replace what the user is reading in another program.
+    let braille = in_front();
     let say = |reader: &Backend| {
-        // JAWS can't be told from its answer to have been closed.
+        // Asked every time, as a JAWS that has been closed still says it spoke.
         let said = reader.supports(Features::IS_SUPPORTED_AT_RUNTIME)
             && reader.speak(text, interrupt).is_ok();
-        if said {
+        if said && braille {
             // There may be no braille display, which is fine.
             let _ = reader.braille(text);
         }

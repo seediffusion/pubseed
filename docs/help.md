@@ -114,7 +114,7 @@ Pubseed can't broadcast a stream of your own yet. For that, have a look at [Pubs
 
 The Notifications tab lists comments, replies and anything else AudioPub has told you about. Opening the tab marks them as read. Press Enter on one to go to what it's about, and Delete to remove it. Clear all, on a notification's menu, removes every one of them after asking.
 
-Pubseed checks for new notifications every minute or so and updates the count on the tab.
+Pubseed checks for new notifications every minute or so and updates the count on the tab. When there's a new one, it plays the new notification sound and says "New notification", even while you're in another program. It can't say what a notification is about, because AudioPub marks them all as read when Pubseed fetches them. The sound and the announcement can each be turned off in [Settings](#settings).
 
 ## Settings
 
@@ -124,6 +124,7 @@ File, Settings (Ctrl+Comma) has:
 - **Skip back and forward by:** how far the skip keys move.
 - **When I close the window:** ask, keep Pubseed running in the notification area, or exit.
 - **Read live chat messages aloud:** the same as Ctrl+Shift+R.
+- **Announce new notifications:** says "New notification" when one arrives. On unless you turn it off; the new notification sound is turned on or off separately, in the Sounds list.
 - **Check for updates when Pubseed starts:** on unless you turn it off. Help, Check for updates works either way.
 - **Sounds volume** and **Sounds:** see [Sounds](#sounds).
 - **Read announcements with** and **Read chat with:** your screen reader, or one of the voices installed in Windows. A separate voice keeps chat from interrupting your screen reader. If you choose a voice for either, you can pick which one, set how fast it talks, and try it out with Test the voice. Both use the same voice.
@@ -136,7 +137,7 @@ Pubseed plays a sound when something happens that you might want to know about w
 
 | Sound | When it plays | File |
 | --- | --- | --- |
-| New notification | A notification arrives, which is also read out | `app\new-notification` |
+| New notification | A notification arrives | `app\new-notification` |
 | New audio | The feed you're on has new posts | `app\new-audio` |
 | A stream has gone live | The Live tab has a new stream | `app\live-alert` |
 | Chat message | Someone writes in the stream you're in | `live\chat` |

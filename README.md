@@ -51,7 +51,7 @@ When you join a live stream, its audio starts playing and the Live tab turns int
 | F1 | Pubseed help |
 | Ctrl+Alt+Shift+A | Show or hide Pubseed, from any program |
 
-Pubseed plays a sound for new notifications, new posts, streams going live and things happening in a stream. Settings turns each one on or off. The sounds are plain files in the `sounds` folder where Pubseed is installed, so you can swap any of them for your own under the same name.
+Pubseed plays a sound for new notifications, new posts, streams going live and things happening in a stream. Settings turns each one on or off. New notifications are also read out, through your screen reader or an installed voice, even while you're in another program; Settings can turn that off too. The sounds are plain files in the `sounds` folder where Pubseed is installed, so you can swap any of them for your own under the same name.
 
 File, Global hotkeys sets keys that work while another program is in front: show or hide Pubseed, play or pause, next and previous in the queue, and reading the last announcement again. Only show or hide is on to begin with.
 
