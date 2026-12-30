@@ -972,6 +972,7 @@ pub fn build(cfg: Config) {
             if let Some(tray) = app.tray.borrow_mut().take() {
                 tray.remove();
             }
+            hotkeys::unregister();
         }
         APP.with(|slot| *slot.borrow_mut() = None);
         event.skip(true);

@@ -96,6 +96,13 @@ thread_local! {
     static REGISTERED: RefCell<Option<GlobalHotkeys>> = const { RefCell::new(None) };
 }
 
+/// Gives the hotkeys' keys back, as Pubseed closes. It has to be done while
+/// Pubseed is still running: left to when it ends, it waits on a thread
+/// Windows has already stopped, and Pubseed crashes on its way out.
+pub fn unregister() {
+    REGISTERED.with(|slot| slot.borrow_mut().take());
+}
+
 /// Registers the hotkeys that are on. With `tell`, a key another program
 /// already has is spoken as well as shown in the status bar.
 pub fn register(app: &App, tell: bool) {
