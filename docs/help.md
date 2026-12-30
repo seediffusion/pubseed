@@ -2,6 +2,8 @@
 
 Pubseed is a desktop program for [AudioPub](https://audiopub.site), the site for sharing audio and streaming live. You can listen to what people post, post your own, comment, keep favorites, subscribe to people, and sit in on live streams with the chat read out to you. Everything works from the keyboard, and it was made with screen readers in mind from the start.
 
+Pubseed can also be used with the Any Audio Network, as an experiment; see [AnyAudio](#anyaudio-experimental).
+
 You can open this page at any time with F1, or from Help, Pubseed help.
 
 ## Getting started
@@ -15,6 +17,21 @@ Every update is checked against Pubseed's signature before it's installed, so a 
 ### Signing in
 
 You can browse and listen without an account. To comment, favorite, subscribe, post or chat, use File, Sign in, and enter the email address and password you use on AudioPub. Your password is sent to AudioPub to sign you in and is never saved. What Pubseed does keep is the session AudioPub gives back, and that goes into Windows Credential Manager, not into a file. File, Sign out removes it.
+
+### AnyAudio (experimental)
+
+Pubseed can also be used with [AnyAudio](https://anyaud.io), the Any Audio Network. This is new and experimental, so expect some rough edges. File, Switch to AnyAudio moves Pubseed over, and File, Switch to AudioPub moves it back. Pubseed remembers which one you were on, and you're signed in to each one separately. While you're on AnyAudio, the window's title is "Pubseed - AnyAudio".
+
+You can browse, search and listen without signing in. To comment, like or post, use File, Sign in. Depending on your copy of Pubseed, you either sign in on AnyAudio's website in your browser and choose Allow there, or paste a personal API key, which you make on AnyAudio under Settings, API. Either way, the sign-in goes into Windows Credential Manager. Signing out of a browser sign-in tells AnyAudio to stop it working; a key you made keeps working until you delete it on AnyAudio.
+
+AnyAudio doesn't have everything AudioPub has, so some things are different there:
+
+- There are no subscriptions or notifications, so those tabs say so, and there's no favorites list.
+- Instead of favorites, AnyAudio has likes, and it counts views rather than plays. A like can't be taken back.
+- Comments have no replies.
+- Pubseed doesn't show AnyAudio's live streams yet.
+- Every post needs at least one tag, from the Tags list in the New audio window. AnyAudio takes MP3 and FLAC files, up to 80 MB unless your account allows more. Recordings, and files in other formats, are made into FLAC before they're sent, which can take a moment.
+- Once you're signed in, a profile shows how many people like someone, rather than how many subscribe.
 
 ### Your screen reader
 

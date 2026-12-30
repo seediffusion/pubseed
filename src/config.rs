@@ -24,6 +24,23 @@ pub enum SpeechOutput {
     Voice,
 }
 
+/// Which audio network Pubseed is using.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default, Debug)]
+pub enum Network {
+    #[default]
+    AudioPub,
+    AnyAudio,
+}
+
+impl Network {
+    pub fn name(self) -> &'static str {
+        match self {
+            Network::AudioPub => "AudioPub",
+            Network::AnyAudio => "AnyAudio",
+        }
+    }
+}
+
 /// What closing the window does.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
 pub enum CloseAction {
@@ -36,9 +53,12 @@ pub enum CloseAction {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
+    pub network: Network,
     pub site_url: String,
     /// Base of the Icecast listen URLs; a stream is at `{stream_url}/{user id}`.
     pub stream_url: String,
+    /// The AnyAudio network's address.
+    pub anyaudio_url: String,
     pub appearance: Appearance,
     pub volume: u32,
     pub skip_seconds: u32,
@@ -71,8 +91,10 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            network: Network::AudioPub,
             site_url: "https://audiopub.site".into(),
             stream_url: "https://live.audiopub.site".into(),
+            anyaudio_url: "https://anyaud.io".into(),
             appearance: Appearance::System,
             volume: 100,
             skip_seconds: 10,
@@ -125,18 +147,32 @@ impl Config {
         }
     }
 
-    /// The saved session for this site, if someone is signed in.
-    pub fn token(&self) -> Option<String> {
-        read_credential(&credential_name(&self.site_url))
+    /// The address of the network in use.
+    pub fn network_url(&self) -> &str {
+        match self.network {
+            Network::AudioPub => &self.site_url,
+            Network::AnyAudio => &self.anyaudio_url,
+        }
     }
 
-    /// Saves the session for this site, or forgets it with `None`.
+    /// The saved sign-in for the network in use, if someone is signed in.
+    pub fn token(&self) -> Option<String> {
+        read_credential(&credential_name(self.network_url()))
+    }
+
+    /// Saves the sign-in for the network in use, or forgets it with `None`.
     pub fn set_token(&self, token: Option<&str>) {
-        let name = credential_name(&self.site_url);
-        match token {
-            Some(token) => write_credential(&name, token),
-            None => delete_credential(&name),
-        }
+        store_sign_in(self.network_url(), token);
+    }
+}
+
+/// Saves the sign-in for the site at `site_url`, or forgets it with `None`.
+/// AnyAudio's client calls it itself, as its tokens change when renewed.
+pub fn store_sign_in(site_url: &str, token: Option<&str>) {
+    let name = credential_name(site_url);
+    match token {
+        Some(token) => write_credential(&name, token),
+        None => delete_credential(&name),
     }
 }
 

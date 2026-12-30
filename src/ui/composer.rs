@@ -12,7 +12,6 @@ use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 
-const MAX_BYTES: u64 = 500 * 1024 * 1024;
 const SHORTEST_RECORDING: Duration = Duration::from_secs(2);
 const AUDIO_FILES: &str = "Audio files (*.mp3;*.m4a;*.wav;*.ogg;*.opus;*.flac;*.aac;*.webm;*.aif;*.aiff;*.wma)|*.mp3;*.m4a;*.wav;*.ogg;*.opus;*.flac;*.aac;*.webm;*.aif;*.aiff;*.wma|All files (*.*)|*.*";
 
@@ -21,7 +20,9 @@ const FROM_FILE: u32 = 1;
 
 struct Upload {
     sent: Arc<AtomicU64>,
-    total: u64,
+    /// The size of what's being sent; nothing until it's ready, while it's
+    /// made into a FLAC file.
+    total: Arc<AtomicU64>,
 }
 
 struct Playback {
@@ -39,6 +40,8 @@ struct State {
     playback: Option<Playback>,
     /// Set once published, so closing does not ask about the draft.
     published: bool,
+    /// The ids of the tags in the Tags list, in its order.
+    tag_ids: Vec<i64>,
 }
 
 pub struct Composer {
@@ -54,6 +57,8 @@ pub struct Composer {
     audio: TextCtrl,
     title: TextCtrl,
     description: TextCtrl,
+    /// The tags to file the audio under, on networks that have them.
+    tags: Option<CheckListBox>,
     publish: Button,
     st: RefCell<State>,
 }
@@ -146,13 +151,27 @@ pub fn open(app: &Rc<App>) {
     named(&title, "Title");
     sizer.add(&title, 0, SizerFlag::Expand | SizerFlag::All, 8);
 
-    label("Description (optional)");
+    let description_name = if app.api().has(Feature::NoDescription) {
+        "Description (optional)"
+    } else {
+        "Description"
+    };
+    label(description_name);
     let description = TextCtrl::builder(&panel)
         .with_style(TextCtrlStyle::MultiLine)
         .build();
     description.set_max_length(5000);
-    named(&description, "Description (optional)");
+    named(&description, description_name);
     sizer.add(&description, 1, SizerFlag::Expand | SizerFlag::All, 8);
+
+    let tags = app.api().has(Feature::Tags).then(|| {
+        label("Tags (choose at least one)");
+        let tags = CheckListBox::builder(&panel).build();
+        named(&tags, "Tags (choose at least one)");
+        tags.append("Loading tags");
+        sizer.add(&tags, 1, SizerFlag::Expand | SizerFlag::All, 8);
+        tags
+    });
 
     let buttons = BoxSizer::builder(Orientation::Horizontal).build();
     let publish = Button::builder(&panel).with_label("Publish").build();
@@ -175,10 +194,14 @@ pub fn open(app: &Rc<App>) {
         audio,
         title,
         description,
+        tags,
         publish,
         st: RefCell::new(State::default()),
     });
     *app.composer.borrow_mut() = Some(composer.clone());
+    if composer.tags.is_some() {
+        load_tags(app);
+    }
 
     from.on_selection_changed(|_| with(|_, c| c.refresh()));
     record.on_click(|_| with(toggle_recording));
@@ -237,6 +260,18 @@ pub fn in_dialog(app: &App) -> bool {
 }
 
 impl Composer {
+    /// The ids of the ticked tags.
+    fn chosen_tags(&self) -> Vec<i64> {
+        let Some(list) = &self.tags else {
+            return Vec::new();
+        };
+        let st = self.st.borrow();
+        (0..list.get_count())
+            .filter(|index| list.is_checked(*index))
+            .filter_map(|index| st.tag_ids.get(index as usize).copied())
+            .collect()
+    }
+
     fn uses_file(&self) -> bool {
         self.from.get_selection() == Some(FROM_FILE)
     }
@@ -307,9 +342,13 @@ impl Composer {
     fn show_status(&self) {
         let st = self.st.borrow();
         let text = if let Some(upload) = &st.upload {
+            let total = upload.total.load(Ordering::Relaxed);
             // In tens, so a screen reader is not told every percent.
-            let percent = upload.sent.load(Ordering::Relaxed) * 100 / upload.total.max(1);
-            format!("Uploading {}%", percent.min(100) / 10 * 10)
+            let percent = upload.sent.load(Ordering::Relaxed) * 100 / total.max(1);
+            match total {
+                0 => "Making a FLAC file".to_string(),
+                _ => format!("Uploading {}%", percent.min(100) / 10 * 10),
+            }
         } else if self.uses_file() {
             match &st.file {
                 Some((path, size)) => format!(
@@ -483,6 +522,40 @@ fn discard_recording(app: &Rc<App>, c: &Rc<Composer>) {
     c.record.set_focus();
 }
 
+/// Fills the Tags list from the site, with the ones it suggests ticked.
+fn load_tags(app: &Rc<App>) {
+    background(
+        app,
+        |api| api.tags(),
+        |_, result| {
+            with(|_, c| {
+                let Some(list) = &c.tags else { return };
+                list.clear();
+                match result {
+                    Ok(tags) => {
+                        for (index, tag) in tags.iter().enumerate() {
+                            list.append(&tag.name);
+                            list.check(index as u32, tag.preselected);
+                        }
+                        c.st.borrow_mut().tag_ids = tags.iter().map(|tag| tag.id).collect();
+                    }
+                    Err(error) => list.append(&format!("Couldn't load the tags: {error}")),
+                }
+            });
+        },
+    );
+}
+
+/// The largest upload, in megabytes, for messages.
+fn max_megabytes(app: &App) -> u64 {
+    app.api().max_upload_bytes() / 1024 / 1024
+}
+
+/// Whether a file has to be made into FLAC before the network takes it.
+fn needs_converting(app: &App, path: &std::path::Path) -> bool {
+    app.api().network() == Network::AnyAudio && !crate::flac::taken_as_is(path)
+}
+
 fn choose_file(app: &Rc<App>, c: &Rc<Composer>) {
     let dialog = FileDialog::builder(&c.frame)
         .with_message("Choose an audio file")
@@ -496,10 +569,17 @@ fn choose_file(app: &Rc<App>, c: &Rc<Composer>) {
         return;
     };
     let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-    if size > MAX_BYTES {
+    let converting = needs_converting(app, &path);
+    // A file made into FLAC ends up a different size; the site says if
+    // that's too big.
+    if size > app.api().max_upload_bytes() && !converting {
         c.tell(
             "Choose file",
-            "That file is over 500 MB, which is the most AudioPub takes.",
+            &format!(
+                "That file is over {} MB, which is the most {} takes.",
+                max_megabytes(app),
+                app.api().name()
+            ),
         );
         return;
     }
@@ -509,7 +589,11 @@ fn choose_file(app: &Rc<App>, c: &Rc<Composer>) {
     }
     c.st.borrow_mut().file = Some((path, size));
     c.refresh();
-    app.notify("Ready to publish");
+    app.notify(if converting {
+        "Ready to publish. AnyAudio takes only MP3 and FLAC, so it will be made into FLAC first."
+    } else {
+        "Ready to publish"
+    });
 }
 
 fn publish_audio(app: &Rc<App>, c: &Rc<Composer>) {
@@ -527,8 +611,16 @@ fn publish_audio(app: &Rc<App>, c: &Rc<Composer>) {
             "The title needs at least 3 characters",
             &c.title as &dyn WxWidget,
         ))
+    } else if description.is_empty() && !app.api().has(Feature::NoDescription) {
+        Some((
+            "Add a description. AnyAudio needs one.",
+            &c.description as &dyn WxWidget,
+        ))
     } else {
-        None
+        c.tags
+            .as_ref()
+            .filter(|_| c.chosen_tags().is_empty())
+            .map(|list| ("Choose at least one tag", list as &dyn WxWidget))
     };
     if let Some((problem, control)) = problem {
         app.notify(problem);
@@ -536,25 +628,53 @@ fn publish_audio(app: &Rc<App>, c: &Rc<Composer>) {
         return;
     }
     let Some(path) = c.chosen_audio() else { return };
-    let total = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-    if total > MAX_BYTES {
+    let converting = needs_converting(app, &path);
+    let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+    if size > app.api().max_upload_bytes() && !converting {
         c.tell(
             "Publish",
-            "This audio is over 500 MB, which is the most AudioPub takes.",
+            &format!(
+                "This audio is over {} MB, which is the most {} takes.",
+                max_megabytes(app),
+                app.api().name()
+            ),
         );
         return;
     }
     c.stop_playback();
+    let tags = c.chosen_tags();
     let sent = Arc::new(AtomicU64::new(0));
+    let total = Arc::new(AtomicU64::new(if converting { 0 } else { size }));
     c.st.borrow_mut().upload = Some(Upload {
         sent: sent.clone(),
-        total,
+        total: total.clone(),
     });
     c.refresh();
-    app.notify("Uploading");
+    app.notify(if converting {
+        "Making a FLAC file"
+    } else {
+        "Uploading"
+    });
     background(
         app,
-        move |api| api.upload(&path, &title, &description, sent),
+        move |api| {
+            // Kept until the upload is over, then deleted.
+            let flac = if converting {
+                let file = tempfile::Builder::new()
+                    .prefix("pubseed-upload-")
+                    .suffix(".flac")
+                    .tempfile()
+                    .map_err(|e| format!("Couldn't make a file to convert into: {e}"))?;
+                crate::flac::convert(&path, file.path())?;
+                Some(file)
+            } else {
+                None
+            };
+            let path = flac.as_ref().map_or(path, |file| file.path().to_path_buf());
+            let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+            total.store(size, Ordering::Relaxed);
+            api.upload(&path, &title, &description, &tags, sent)
+        },
         |app, result| {
             let Some(c) = app.composer.borrow().clone() else {
                 return;

@@ -1,8 +1,13 @@
-//! AudioPub client. The site has no dedicated API, so this reads the same
-//! SvelteKit endpoints the web pages use: `__data.json` for page data, form
-//! actions for changes, and server-sent events for live chat. The session is
-//! the `token` cookie set by `POST /login`.
+//! The networks' clients, and `Api`, which hands each request to the one in
+//! use.
+//!
+//! AudioPub has no dedicated API, so its client reads the same SvelteKit
+//! endpoints the web pages use: `__data.json` for page data, form actions for
+//! changes, and server-sent events for live chat. The session is the `token`
+//! cookie set by `POST /login`. AnyAudio's client is in `crate::anyaudio`.
 
+use crate::anyaudio::AnyAudio;
+use crate::config::{Config, Network};
 use crate::devalue;
 use reqwest::blocking::multipart::{Form, Part};
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -126,6 +131,7 @@ pub struct Listing {
 
 pub struct Profile {
     pub user: User,
+    /// On AnyAudio, how many people like them; below zero when not known.
     pub subscribers: i64,
     pub is_subscribed: bool,
     pub stream: Option<Stream>,
@@ -155,7 +161,7 @@ pub enum LiveEvent {
     Finished,
 }
 
-pub struct Api {
+pub struct AudioPub {
     http: Client,
     /// No overall timeout: live audio and the chat feed never end.
     streaming: Client,
@@ -170,11 +176,11 @@ fn take<T: DeserializeOwned + Default>(data: &mut Map<String, Value>, key: &str)
         .unwrap_or_default()
 }
 
-fn net(e: reqwest::Error) -> String {
+pub(crate) fn net(e: reqwest::Error) -> String {
     format!("Network error: {e}")
 }
 
-impl Api {
+impl AudioPub {
     pub fn new(site_url: &str, stream_url: &str, token: Option<String>) -> Self {
         let agent = concat!("pubseed/", env!("CARGO_PKG_VERSION"));
         let builder = || {
@@ -525,53 +531,17 @@ impl Api {
             .unwrap_or(format!("The server answered {status}")))
     }
 
-    /// Opens an audio file or live stream for playback.
-    /// Downloads an audio's original file to `to`. It is written to a
-    /// `.part` file first, so a download that stops part way never looks
-    /// finished. The errors are worded for the user, as Ramblio's are.
+    /// Downloads an audio's original file to `to`.
     pub fn save_audio(&self, audio: &Audio, to: &Path) -> Result<()> {
         let path = match audio.path.trim_start_matches('/') {
             "" => format!("audio/{}", audio.id),
             path => path.to_string(),
         };
-        let mut response = self
-            .streaming
-            .get(format!("{}/{path}", self.base))
-            .send()
-            .map_err(|_| "You're offline or the server can't be reached".to_string())?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "The server answered {}",
-                response.status().as_u16()
-            ));
-        }
-        let mut part = to.as_os_str().to_owned();
-        part.push(".part");
-        let part = std::path::PathBuf::from(part);
-        let mut file =
-            std::fs::File::create(&part).map_err(|_| "Can't write in that folder".to_string())?;
-        let copied = std::io::copy(&mut response, &mut file);
-        drop(file);
-        let result = match copied {
-            // A failed read comes from the connection; anything else is the disk.
-            Err(error)
-                if error
-                    .get_ref()
-                    .is_some_and(|inner| inner.is::<reqwest::Error>()) =>
-            {
-                Err("You're offline or the server can't be reached".to_string())
-            }
-            Err(_) => Err("The file couldn't be written".to_string()),
-            Ok(_) => {
-                std::fs::rename(&part, to).map_err(|_| "The file couldn't be written".to_string())
-            }
-        };
-        if result.is_err() {
-            let _ = std::fs::remove_file(&part);
-        }
-        result
+        let response = self.streaming.get(format!("{}/{path}", self.base)).send();
+        write_download(response.map_err(net), to)
     }
 
+    /// Opens an audio file or live stream for playback.
     pub fn open_audio(&self, url: &str) -> Result<Response> {
         let response = self.streaming.get(url).send().map_err(net)?;
         if !response.status().is_success() {
@@ -637,10 +607,317 @@ impl Api {
     }
 }
 
+/// Writes a download to `to`. It goes to a `.part` file first, so a download
+/// that stops part way never looks finished. The errors are worded for the
+/// user, as Ramblio's are.
+pub(crate) fn write_download(response: Result<Response>, to: &Path) -> Result<()> {
+    let mut response = response.map_err(|error| match error.starts_with("Network error") {
+        true => "You're offline or the server can't be reached".to_string(),
+        false => error,
+    })?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "The server answered {}",
+            response.status().as_u16()
+        ));
+    }
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = std::path::PathBuf::from(part);
+    let mut file =
+        std::fs::File::create(&part).map_err(|_| "Can't write in that folder".to_string())?;
+    let copied = std::io::copy(&mut response, &mut file);
+    drop(file);
+    let result = match copied {
+        // A failed read comes from the connection; anything else is the disk.
+        Err(error)
+            if error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<reqwest::Error>()) =>
+        {
+            Err("You're offline or the server can't be reached".to_string())
+        }
+        Err(_) => Err("The file couldn't be written".to_string()),
+        Ok(_) => {
+            std::fs::rename(&part, to).map_err(|_| "The file couldn't be written".to_string())
+        }
+    };
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
+}
+
+/// A tag an upload is filed under. Only AnyAudio has them.
+#[derive(Clone, Debug, Default)]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+    /// Ticked to begin with, as the site's own tag pickers have it.
+    pub preselected: bool,
+}
+
+/// Things one network does and the other doesn't.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Feature {
+    /// Subscribing to people, and a feed of what they post.
+    Subscriptions,
+    /// A list of notifications and a count of the unread ones.
+    Notifications,
+    /// Replies to comments.
+    Replies,
+    /// Being told about new comments on an audio.
+    CommentNotifications,
+    /// Taking a favorite back.
+    TakeBackFavorite,
+    /// Tags, which every upload needs.
+    Tags,
+    /// Posts without a description.
+    NoDescription,
+}
+
+/// The network in use. Each request goes to its client.
+pub enum Api {
+    AudioPub(AudioPub),
+    AnyAudio(AnyAudio),
+}
+
+/// Runs the same call on whichever client is in use.
+macro_rules! each {
+    ($api:expr, $client:ident => $call:expr) => {
+        match $api {
+            Api::AudioPub($client) => $call,
+            Api::AnyAudio($client) => $call,
+        }
+    };
+}
+
+impl Api {
+    pub fn for_config(cfg: &Config) -> Self {
+        match cfg.network {
+            Network::AudioPub => Api::AudioPub(AudioPub::new(
+                &cfg.site_url,
+                &cfg.stream_url,
+                cfg.token(),
+            )),
+            Network::AnyAudio => Api::AnyAudio(AnyAudio::new(&cfg.anyaudio_url, cfg.token())),
+        }
+    }
+
+    pub fn network(&self) -> Network {
+        match self {
+            Api::AudioPub(_) => Network::AudioPub,
+            Api::AnyAudio(_) => Network::AnyAudio,
+        }
+    }
+
+    /// "AudioPub" or "AnyAudio", for messages.
+    pub fn name(&self) -> &'static str {
+        self.network().name()
+    }
+
+    pub fn has(&self, feature: Feature) -> bool {
+        match self {
+            Api::AudioPub(_) => feature != Feature::Tags,
+            Api::AnyAudio(_) => feature == Feature::Tags,
+        }
+    }
+
+    pub fn website(&self) -> String {
+        each!(self, c => c.base.clone())
+    }
+
+    /// The Sort by choices for the home feed. The first is newest first.
+    pub fn sorts(&self) -> Vec<&'static str> {
+        match self {
+            Api::AudioPub(_) => SORTS.iter().map(|(label, _, _)| *label).collect(),
+            Api::AnyAudio(_) => crate::anyaudio::SORTS.iter().map(|(label, _)| *label).collect(),
+        }
+    }
+
+    /// Whether a sort gives a different list each time.
+    pub fn sort_is_random(&self, sort: usize) -> bool {
+        matches!(self, Api::AudioPub(_)) && SORTS[sort.min(SORTS.len() - 1)].1 == "random"
+    }
+
+    /// The link to an audio's page on the site.
+    pub fn audio_link(&self, audio_id: &str) -> String {
+        match self {
+            Api::AudioPub(c) => format!("{}/listen/{audio_id}", c.base),
+            Api::AnyAudio(c) => format!("{}/listen?audio={audio_id}", c.base),
+        }
+    }
+
+    /// The link to a live stream's page on the site.
+    pub fn stream_link(&self, stream_id: &str) -> String {
+        match self {
+            Api::AudioPub(c) => format!("{}/live/{stream_id}", c.base),
+            Api::AnyAudio(c) => format!("{}/listen?audio={stream_id}", c.base),
+        }
+    }
+
+    /// Where an audio can be played from, best first.
+    pub fn audio_urls(&self, audio: &Audio) -> Vec<String> {
+        match self {
+            // The upload as it was sent, then the site's AAC copy of it for
+            // formats this player cannot decode.
+            Api::AudioPub(c) => vec![
+                format!("{}/audio/{}", c.base, audio.id),
+                format!("{}/audio/{}.aac", c.base, audio.id),
+            ],
+            Api::AnyAudio(c) => vec![format!("{}/audiodata?id={}", c.base, audio.id)],
+        }
+    }
+
+    /// Where a live stream's audio can be played from.
+    pub fn stream_urls(&self, stream: &Stream) -> Vec<String> {
+        match self {
+            Api::AudioPub(c) => {
+                let broadcaster = stream.user.as_ref().map(|user| user.id.as_str());
+                vec![format!("{}/{}", c.stream_base, broadcaster.unwrap_or_default())]
+            }
+            Api::AnyAudio(c) => vec![format!("{}/audiostream?audio={}", c.base, stream.id)],
+        }
+    }
+
+    /// The largest file an upload can be.
+    pub fn max_upload_bytes(&self) -> u64 {
+        match self {
+            Api::AudioPub(_) => 500 * 1024 * 1024,
+            Api::AnyAudio(_) => crate::anyaudio::MAX_UPLOAD_BYTES,
+        }
+    }
+
+    pub fn token(&self) -> Option<String> {
+        each!(self, c => c.token())
+    }
+
+    pub fn sign_out(&self) {
+        each!(self, c => c.sign_out())
+    }
+
+    /// Signs in to AudioPub, returning the session to remember and who
+    /// signed in. AnyAudio signs in through `crate::anyaudio` instead.
+    pub fn login(&self, email: &str, password: &str) -> Result<(String, Option<User>)> {
+        match self {
+            Api::AudioPub(c) => c.login(email, password),
+            Api::AnyAudio(_) => Err("AnyAudio doesn't sign in with a password here".into()),
+        }
+    }
+
+    pub fn listing(&self, source: &Source, sort: usize, page: u32) -> Result<Listing> {
+        each!(self, c => c.listing(source, sort, page))
+    }
+
+    /// The streams that are live now, for the Live tab.
+    pub fn live(&self) -> Result<Listing> {
+        match self {
+            Api::AudioPub(c) => c.listing(&Source::Home, 0, 1),
+            Api::AnyAudio(_) => Err("Pubseed can't show AnyAudio's live streams yet".into()),
+        }
+    }
+
+    pub fn audio(&self, id: &str) -> Result<AudioPage> {
+        each!(self, c => c.audio(id))
+    }
+
+    pub fn stream(&self, id: &str) -> Result<StreamPage> {
+        each!(self, c => c.stream(id))
+    }
+
+    pub fn notifications(&self) -> Result<Vec<Notification>> {
+        each!(self, c => c.notifications())
+    }
+
+    pub fn unread_notifications(&self) -> Result<i64> {
+        each!(self, c => c.unread_notifications())
+    }
+
+    pub fn set_favorite(&self, audio_id: &str, favorite: bool) -> Result<()> {
+        each!(self, c => c.set_favorite(audio_id, favorite))
+    }
+
+    pub fn set_following(&self, audio_id: &str, follow: bool) -> Result<()> {
+        each!(self, c => c.set_following(audio_id, follow))
+    }
+
+    pub fn set_subscribed(&self, path: &str, subscribe: bool) -> Result<()> {
+        each!(self, c => c.set_subscribed(path, subscribe))
+    }
+
+    pub fn add_comment(&self, audio_id: &str, text: &str, parent: Option<&str>) -> Result<()> {
+        each!(self, c => c.add_comment(audio_id, text, parent))
+    }
+
+    pub fn delete_comment(&self, audio_id: &str, comment_id: &str) -> Result<()> {
+        each!(self, c => c.delete_comment(audio_id, comment_id))
+    }
+
+    pub fn delete_notification(&self, id: &str) -> Result<()> {
+        each!(self, c => c.delete_notification(id))
+    }
+
+    pub fn clear_notifications(&self) -> Result<()> {
+        each!(self, c => c.clear_notifications())
+    }
+
+    /// The tags an upload can be filed under; none on AudioPub.
+    pub fn tags(&self) -> Result<Vec<Tag>> {
+        match self {
+            Api::AudioPub(_) => Ok(Vec::new()),
+            Api::AnyAudio(c) => c.tags(),
+        }
+    }
+
+    /// Uploads a new audio and returns its id. `sent` counts the bytes of
+    /// the file sent so far. `tags` are only used on AnyAudio.
+    pub fn upload(
+        &self,
+        file: &Path,
+        title: &str,
+        description: &str,
+        tags: &[i64],
+        sent: Arc<AtomicU64>,
+    ) -> Result<String> {
+        match self {
+            Api::AudioPub(c) => c.upload(file, title, description, sent),
+            Api::AnyAudio(c) => c.upload(file, title, description, tags, sent),
+        }
+    }
+
+    pub fn edit_audio(&self, audio_id: &str, title: &str, description: &str) -> Result<()> {
+        each!(self, c => c.edit_audio(audio_id, title, description))
+    }
+
+    pub fn delete_audio(&self, audio_id: &str) -> Result<()> {
+        each!(self, c => c.delete_audio(audio_id))
+    }
+
+    pub fn register_play(&self, audio_id: &str) {
+        each!(self, c => c.register_play(audio_id))
+    }
+
+    pub fn send_chat(&self, stream_id: &str, content: &str) -> Result<()> {
+        each!(self, c => c.send_chat(stream_id, content))
+    }
+
+    pub fn save_audio(&self, audio: &Audio, to: &Path) -> Result<()> {
+        each!(self, c => c.save_audio(audio, to))
+    }
+
+    pub fn open_audio(&self, url: &str) -> Result<Response> {
+        each!(self, c => c.open_audio(url))
+    }
+
+    pub fn follow_events(&self, stream_id: &str, cancel: &AtomicBool, on_event: impl FnMut(LiveEvent)) {
+        each!(self, c => c.follow_events(stream_id, cancel, on_event))
+    }
+}
+
 /// Passes a file through, counting the bytes read from it.
-struct Counting<R> {
-    inner: R,
-    sent: Arc<AtomicU64>,
+pub(crate) struct Counting<R> {
+    pub inner: R,
+    pub sent: Arc<AtomicU64>,
 }
 
 impl<R: Read> Read for Counting<R> {
@@ -694,7 +971,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_site_home_feed_parses() {
-        let api = Api::new("https://audiopub.site", "https://live.audiopub.site", None);
+        let api = AudioPub::new("https://audiopub.site", "https://live.audiopub.site", None);
         let listing = api.listing(&Source::Home, 0, 1).unwrap();
         assert!(!listing.audios.is_empty());
         assert!(!listing.audios[0].id.is_empty());
@@ -714,7 +991,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_site_audio_saves_to_a_file() {
-        let api = Api::new("https://audiopub.site", "https://live.audiopub.site", None);
+        let api = AudioPub::new("https://audiopub.site", "https://live.audiopub.site", None);
         let audio = api.listing(&Source::Home, 0, 1).unwrap().audios.remove(0);
         assert!(!audio.path.is_empty() && !audio.extension.is_empty());
         let folder = tempfile::tempdir().unwrap();

@@ -24,6 +24,26 @@ pub enum Item {
     Notification(Notification),
 }
 
+/// Whether the network in use has likes, which can't be taken back, rather
+/// than favorites.
+fn liking() -> bool {
+    super::app().is_some_and(|app| !app.api().has(Feature::TakeBackFavorite))
+}
+
+/// How an audio's plays and favorites are counted on the network in use:
+/// "12 plays, 3 favorites", or "12 views, 3 likes".
+fn counts(audio: &Audio) -> String {
+    let (plays, favorites) = if liking() {
+        ("views", "likes")
+    } else {
+        ("plays", "favorites")
+    };
+    format!(
+        "{} {plays}, {} {favorites}",
+        audio.plays, audio.favorite_count
+    )
+}
+
 fn name_of(user: &Option<User>) -> &str {
     user.as_ref()
         .map_or("someone", |user| user.display_name.as_str())
@@ -71,16 +91,15 @@ impl Item {
     fn plain_label(&self) -> String {
         match self {
             Item::Audio(audio) => format!(
-                "{}, by {}, {}, {} plays, {} favorites{}",
+                "{}, by {}, {}, {}{}",
                 audio.title,
                 name_of(&audio.user),
                 ago(audio.created_at),
-                audio.plays,
-                audio.favorite_count,
-                if audio.is_favorited == Some(true) {
-                    ", in your favorites"
-                } else {
-                    ""
+                counts(audio),
+                match (audio.is_favorited == Some(true), liking()) {
+                    (false, _) => "",
+                    (true, false) => ", in your favorites",
+                    (true, true) => ", liked by you",
                 }
             ),
             Item::Stream(stream) => format!(
@@ -280,10 +299,11 @@ impl Page {
     fn update_buttons(&self) {
         let st = self.st.borrow();
         if let (Some(button), Some(audio)) = (&self.favorite, &st.audio) {
-            button.set_label(if audio.is_favorited == Some(true) {
-                "Remove favorite"
-            } else {
-                "Favorite"
+            button.set_label(match (audio.is_favorited == Some(true), liking()) {
+                (true, false) => "Remove favorite",
+                (false, false) => "Favorite",
+                (true, true) => "Liked",
+                (false, true) => "Like",
             });
         }
         if let Some(button) = &self.subscribe {
@@ -351,7 +371,10 @@ pub fn open(app: &Rc<App>, tab: usize, kind: Kind) -> Rc<Page> {
     let list_name = match &kind {
         Kind::Audio(_) => {
             button("Play or pause", ID_PAGE_PLAY);
-            favorite = Some(button("Favorite", ID_PAGE_FAVORITE));
+            favorite = Some(button(
+                if liking() { "Like" } else { "Favorite" },
+                ID_PAGE_FAVORITE,
+            ));
             more = Some(button("More", ID_PAGE_MORE));
             "Comments".to_string()
         }
@@ -361,7 +384,9 @@ pub fn open(app: &Rc<App>, tab: usize, kind: Kind) -> Rc<Page> {
             "Chat".to_string()
         }
         Kind::Feed(Source::User(_)) => {
-            subscribe = Some(button("Subscribe", ID_PAGE_SUBSCRIBE));
+            if app.api().has(Feature::Subscriptions) {
+                subscribe = Some(button("Subscribe", ID_PAGE_SUBSCRIBE));
+            }
             "Uploads".to_string()
         }
         Kind::Feed(Source::Home) => "Audios".to_string(),
@@ -375,14 +400,11 @@ pub fn open(app: &Rc<App>, tab: usize, kind: Kind) -> Rc<Page> {
 
     if matches!(kind, Kind::Feed(Source::Home)) {
         label("Sort by");
+        let sorts = app.api().sorts();
+        let last = sorts.len() as u32 - 1;
         let sort = Choice::builder(&panel)
-            .with_choices(
-                crate::api::SORTS
-                    .iter()
-                    .map(|(name, _, _)| name.to_string())
-                    .collect(),
-            )
-            .with_selection(Some(app.cfg.borrow().sort.min(5)))
+            .with_choices(sorts.iter().map(|name| name.to_string()).collect())
+            .with_selection(Some(app.cfg.borrow().sort.min(last)))
             .build();
         acc::name(&sort, "Sort by");
         sizer.add(&sort, 0, SizerFlag::All, 6);
@@ -477,7 +499,7 @@ pub fn check_feed(app: &Rc<App>) {
         return;
     };
     let sort = app.cfg.borrow().sort as usize;
-    let random = matches!(source, Source::Home) && crate::api::SORTS[sort.min(5)].1 == "random";
+    let random = matches!(source, Source::Home) && app.api().sort_is_random(sort);
     let busy = {
         let st = page.st.borrow();
         !st.loaded || st.loading || st.error.is_some()
@@ -577,13 +599,39 @@ fn finish<T>(app: &Rc<App>, id: u64, result: Result<T>, apply: impl FnOnce(&Rc<P
     }
 }
 
+/// Why a page can't be shown on the network in use, if it can't.
+fn unavailable(app: &App, kind: &Kind) -> Option<&'static str> {
+    let api = app.api();
+    match kind {
+        Kind::Feed(Source::Subscriptions) if !api.has(Feature::Subscriptions) => {
+            Some("AnyAudio doesn't have subscriptions")
+        }
+        Kind::Notifications if !api.has(Feature::Notifications) => {
+            Some("AnyAudio doesn't have notifications")
+        }
+        Kind::Live if api.network() == Network::AnyAudio => {
+            Some("Pubseed can't show AnyAudio's live streams yet")
+        }
+        _ => None,
+    }
+}
+
 /// Loads a page from the site: from the start, or the next page of a feed.
 pub fn load(app: &Rc<App>, page: &Rc<Page>, more: bool) {
-    if matches!(page.kind, Kind::Room(_))
-        || std::mem::replace(&mut page.st.borrow_mut().loading, true)
-    {
+    if matches!(page.kind, Kind::Room(_)) || page.st.borrow().loading {
         return;
     }
+    // Said in the list straight away, rather than asking the site.
+    if let Some(reason) = unavailable(app, &page.kind) {
+        {
+            let mut st = page.st.borrow_mut();
+            st.loaded = true;
+            st.error = Some(reason.to_string());
+        }
+        page.refill(None);
+        return;
+    }
+    page.st.borrow_mut().loading = true;
     let id = page.id;
     let keep = page.selected_item().map(|item| item.id().to_string());
     if page.st.borrow().items.is_empty() {
@@ -633,7 +681,7 @@ pub fn load(app: &Rc<App>, page: &Rc<Page>, more: bool) {
         }
         Kind::Live => background(
             app,
-            |api| api.listing(&Source::Home, 0, 1),
+            |api| api.live(),
             move |app, result| {
                 finish(app, id, result, |page, listing| {
                     app.set_user(listing.user);
@@ -665,12 +713,11 @@ pub fn load(app: &Rc<App>, page: &Rc<Page>, more: bool) {
                     finish(app, id, result, |page, loaded| {
                         let audio = loaded.audio;
                         let text = format!(
-                            "{}\r\nBy {}\r\nUploaded {}. {} plays. {} favorites.\r\n\r\n{}",
+                            "{}\r\nBy {}\r\nUploaded {}. {}.\r\n\r\n{}",
                             audio.title,
                             name_of(&audio.user),
                             ago(audio.created_at),
-                            audio.plays,
-                            audio.favorite_count,
+                            counts(&audio),
                             audio.description
                         );
                         let heading = format!("{}, by {}", audio.title, name_of(&audio.user));
@@ -708,9 +755,15 @@ fn show_profile(page: &Page) {
             Some(stream) => format!("Live now: {}\r\n", stream.title),
             None => String::new(),
         };
+        // AnyAudio has no subscribers; people like each other instead.
+        let followers = match (profile.subscribers, liking()) {
+            (count, _) if count < 0 => String::new(),
+            (count, true) => format!("{count} likes\r\n"),
+            (count, false) => format!("{count} subscribers\r\n"),
+        };
         format!(
-            "{}\r\n@{}\r\n{} subscribers\r\n{live}\r\n{}",
-            profile.user.display_name, profile.user.name, profile.subscribers, profile.user.bio
+            "{}\r\n@{}\r\n{followers}{live}\r\n{}",
+            profile.user.display_name, profile.user.name, profile.user.bio
         )
     };
     if let Some(details) = &page.details {
@@ -784,7 +837,12 @@ pub fn activate(app: &Rc<App>, page: &Rc<Page>) {
         }
         Some(Item::Stream(stream)) => live::join(app, &stream.id),
         Some(Item::Comment(comment, _)) => {
-            if let Some(input) = &page.input {
+            if !app.api().has(Feature::Replies) {
+                if let Some(input) = &page.input {
+                    app.notify("AnyAudio's comments have no replies. Write a comment here.");
+                    input.set_focus();
+                }
+            } else if let Some(input) = &page.input {
                 app.notify(&format!(
                     "Replying to {}. Escape cancels.",
                     comment.user.display_name
@@ -897,10 +955,11 @@ fn show_item_menu(app: &Rc<App>, page: &Rc<Page>) {
             .append_item(ID_ITEM_OPEN, "&Open\tEnter", "")
             .append_item(
                 ID_ITEM_FAVORITE,
-                if audio.is_favorited == Some(true) {
-                    "Remove fa&vorite"
-                } else {
-                    "Fa&vorite"
+                match (audio.is_favorited == Some(true), liking()) {
+                    (true, false) => "Remove fa&vorite",
+                    (false, false) => "Fa&vorite",
+                    (true, true) => "Liked",
+                    (false, true) => "&Like",
                 },
                 "",
             )
@@ -912,7 +971,11 @@ fn show_item_menu(app: &Rc<App>, page: &Rc<Page>) {
             .append_item(ID_ITEM_COPY_LINK, "Copy &link", "")
             .append_item(ID_ITEM_PROFILE, "View p&rofile", ""),
         Item::Comment(comment, depth) => {
-            let mut menu = menu.append_item(ID_ITEM_OPEN, "&Reply\tEnter", "");
+            let mut menu = if app.api().has(Feature::Replies) {
+                menu.append_item(ID_ITEM_OPEN, "&Reply\tEnter", "")
+            } else {
+                menu
+            };
             if *depth > 0 {
                 menu =
                     menu.append_item(ID_ITEM_GO_TO_PARENT, "&Go to the comment it replies to", "");
@@ -961,7 +1024,7 @@ fn show_item_menu(app: &Rc<App>, page: &Rc<Page>) {
     page.list.popup_menu(&mut menu);
 }
 
-fn show_more_menu(page: &Page) {
+fn show_more_menu(app: &App, page: &Page) {
     let (Some(button), Some(uploader)) = (
         &page.more,
         page.st
@@ -977,16 +1040,21 @@ fn show_more_menu(page: &Page) {
     } else {
         format!("&Subscribe to {uploader}")
     };
-    let mut menu = Menu::builder()
-        .append_item(ID_PAGE_SUBSCRIBE, &subscribe, "")
-        .append_item(
+    let mut menu = Menu::builder();
+    if app.api().has(Feature::Subscriptions) {
+        menu = menu.append_item(ID_PAGE_SUBSCRIBE, &subscribe, "");
+    }
+    if app.api().has(Feature::CommentNotifications) {
+        menu = menu.append_item(
             ID_PAGE_COMMENT_NOTIFICATIONS,
             &format!(
                 "Comment &notifications: {}",
                 on_off(page.st.borrow().following)
             ),
             "",
-        )
+        );
+    }
+    let mut menu = menu
         .append_item(ID_PAGE_PROFILE, "View p&rofile", "")
         .append_item(ID_PAGE_COPY_LINK, "Copy &link", "")
         .append_item(ID_PAGE_SAVE, "S&ave audio...", "")
@@ -1004,6 +1072,11 @@ fn show_more_menu(page: &Page) {
 
 fn toggle_favorite(app: &Rc<App>, page: &Page, audio: Audio) {
     let favorite = audio.is_favorited != Some(true);
+    let liking = liking();
+    if liking && !favorite {
+        app.notify("You've liked this already. AnyAudio doesn't let you take a like back.");
+        return;
+    }
     let id = page.id;
     background(
         app,
@@ -1014,10 +1087,10 @@ fn toggle_favorite(app: &Rc<App>, page: &Page, audio: Audio) {
         move |app, result| match result {
             Err(error) => app.notify(&error),
             Ok(()) => {
-                app.notify(if favorite {
-                    "Added to your favorites"
-                } else {
-                    "Removed from your favorites"
+                app.notify(match (favorite, liking) {
+                    (_, true) => "Liked",
+                    (true, false) => "Added to your favorites",
+                    (false, false) => "Removed from your favorites",
                 });
                 with_page(id, |_, page| {
                     page.patch_audio(&audio.id, |audio| {
@@ -1117,6 +1190,10 @@ fn edit_audio(app: &Rc<App>, page: &Rc<Page>, audio: Audio) {
         return;
     };
     if title == audio.title && description == audio.description.trim() {
+        return;
+    }
+    if description.is_empty() && !app.api().has(Feature::NoDescription) {
+        app.notify("Nothing was saved. AnyAudio needs a description.");
         return;
     }
     let id = page.id;
@@ -1390,7 +1467,7 @@ fn clear_notifications(app: &Rc<App>, page: &Rc<Page>) {
 pub fn command(app: &Rc<App>, page: &Rc<Page>, id: Id) {
     let item = page.selected_item();
     let page_audio = page.st.borrow().audio.clone();
-    let link = |path: &str, id: &str| format!("{}/{path}/{id}", app.api.base);
+    let api = app.api();
     let profile = |user_id: Option<&str>| {
         if let Some(user_id) = user_id {
             open(app, page.tab, Kind::Feed(Source::User(user_id.to_string())));
@@ -1416,8 +1493,10 @@ pub fn command(app: &Rc<App>, page: &Rc<Page>, id: Id) {
             }
         }
         ID_ITEM_COPY_LINK => match &item {
-            Some(Item::Audio(audio)) => copy_to_clipboard(app, &link("listen", &audio.id), "Link"),
-            Some(Item::Stream(stream)) => copy_to_clipboard(app, &link("live", &stream.id), "Link"),
+            Some(Item::Audio(audio)) => copy_to_clipboard(app, &api.audio_link(&audio.id), "Link"),
+            Some(Item::Stream(stream)) => {
+                copy_to_clipboard(app, &api.stream_link(&stream.id), "Link")
+            }
             _ => {}
         },
         ID_ITEM_PROFILE => profile(item.as_ref().and_then(Item::author_id)),
@@ -1470,7 +1549,7 @@ pub fn command(app: &Rc<App>, page: &Rc<Page>, id: Id) {
                 toggle_favorite(app, page, audio);
             }
         }
-        ID_PAGE_MORE => show_more_menu(page),
+        ID_PAGE_MORE => show_more_menu(app, page),
         ID_PAGE_SUBSCRIBE => toggle_subscribe(app, page),
         ID_PAGE_COMMENT_NOTIFICATIONS => toggle_following(app, page),
         ID_PAGE_PROFILE => profile(
@@ -1481,12 +1560,12 @@ pub fn command(app: &Rc<App>, page: &Rc<Page>, id: Id) {
         ),
         ID_PAGE_COPY_LINK => {
             if let Some(audio) = page_audio {
-                copy_to_clipboard(app, &link("listen", &audio.id), "Link");
+                copy_to_clipboard(app, &api.audio_link(&audio.id), "Link");
             }
         }
         ID_PAGE_BROWSER => {
             if let Some(audio) = page_audio {
-                open_in_browser(&link("listen", &audio.id));
+                open_in_browser(&api.audio_link(&audio.id));
             }
         }
         _ => {}
@@ -1498,9 +1577,16 @@ thread_local! {
     static LAST_UNREAD: Cell<Option<i64>> = const { Cell::new(None) };
 }
 
+/// Forgets the unread count, as when moving to another network, so the
+/// first count there makes no sound.
+pub fn forget_unread() {
+    LAST_UNREAD.with(|last| last.set(None));
+}
+
 /// Shows how many notifications are unread on the Notifications tab.
 pub fn poll_unread(app: &Rc<App>) {
-    if app.api.token().is_some() {
+    let api = app.api();
+    if api.has(Feature::Notifications) && api.token().is_some() {
         background(
             app,
             |api| api.unread_notifications(),

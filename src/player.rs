@@ -344,13 +344,22 @@ mod tests {
     #[test]
     #[ignore]
     fn live_site_audio_decodes() {
-        let api = Api::new("https://audiopub.site", "https://live.audiopub.site", None);
+        let api = Api::for_config(&crate::config::Config::default());
         let audio = api.listing(&Feed::Home, 0, 1).unwrap().audios.remove(0);
-        let urls = [
-            format!("{}/audio/{}", api.base, audio.id),
-            format!("{}/audio/{}.aac", api.base, audio.id),
-        ];
+        let urls = api.audio_urls(&audio);
         let mut decoded = open(&api, &urls, false).unwrap();
+        assert!(decoded.sample_rate().get() > 0);
+        assert!(decoded.by_ref().take(48_000).count() > 0);
+    }
+
+    /// Downloads and decodes the newest audio on AnyAudio, signed out.
+    /// Run with `cargo test live_site -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_site_anyaudio_audio_decodes() {
+        let api = Api::AnyAudio(crate::anyaudio::AnyAudio::new("https://anyaud.io", None));
+        let audio = api.listing(&Feed::Home, 0, 1).unwrap().audios.remove(0);
+        let mut decoded = open(&api, &api.audio_urls(&audio), false).unwrap();
         assert!(decoded.sample_rate().get() > 0);
         assert!(decoded.by_ref().take(48_000).count() > 0);
     }

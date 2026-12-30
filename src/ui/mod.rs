@@ -9,8 +9,8 @@ pub mod live;
 pub mod pages;
 pub mod playback;
 
-use crate::api::{Api, Audio, Source, Stream, User};
-use crate::config::{CloseAction, Config, SpeechOutput};
+use crate::api::{Api, Audio, Feature, Source, Stream, User};
+use crate::config::{CloseAction, Config, Network, SpeechOutput};
 use crate::player::Player;
 use crate::speech;
 use pages::{Kind, Page};
@@ -37,6 +37,7 @@ pub const ID_SETTINGS: Id = 6003;
 pub const ID_EXIT: Id = 6004;
 pub const ID_NEW_AUDIO: Id = 6005;
 pub const ID_HOTKEYS: Id = 6007;
+pub const ID_SWITCH_NETWORK: Id = 6008;
 pub const ID_TAB_FIRST: Id = 6010; // ..=6013
 pub const ID_REFRESH: Id = 6014;
 pub const ID_BACK: Id = 6020;
@@ -114,7 +115,8 @@ pub struct Widgets {
 }
 
 pub struct App {
-    pub api: Arc<Api>,
+    /// The network in use. Switching networks puts a new one in.
+    api: RefCell<Arc<Api>>,
     pub cfg: RefCell<Config>,
     pub user: RefCell<Option<User>>,
     pub player: RefCell<Player>,
@@ -154,7 +156,7 @@ pub fn background<T: Send + 'static>(
     work: impl FnOnce(&Api) -> T + Send + 'static,
     done: impl FnOnce(&Rc<App>, T) + Send + 'static,
 ) {
-    let api = app.api.clone();
+    let api = app.api();
     std::thread::spawn(move || {
         let result = work(&api);
         wx_utils::post_to_ui(move || {
@@ -186,6 +188,11 @@ pub fn ago(timestamp_ms: i64) -> String {
 }
 
 impl App {
+    /// The network in use, to make requests of.
+    pub fn api(&self) -> Arc<Api> {
+        self.api.borrow().clone()
+    }
+
     /// Tells the user something: in the status bar, and through the screen reader.
     pub fn notify(&self, text: &str) {
         self.w.status.set_status_text(text, 0);
@@ -310,9 +317,10 @@ impl App {
     }
 
     pub fn set_user(&self, user: Option<User>) {
+        let network = self.api().name();
         let text = match &user {
-            Some(user) => format!("Signed in as {}", user.display_name),
-            None => "Not signed in".to_string(),
+            Some(user) => format!("Signed in to {network} as {}", user.display_name),
+            None => format!("{network}, not signed in"),
         };
         self.w.status.set_status_text(&text, 1);
         // Only the one that applies can be chosen; the other is greyed out.
@@ -332,6 +340,81 @@ impl App {
         }
         if let Some(page) = self.current() {
             pages::ensure_loaded(self, &page);
+        }
+    }
+
+    /// Moves to the other network. Everything open closes, as it belongs to
+    /// the network being left, and each tab starts again on the new one.
+    fn switch_network(self: &Rc<Self>) {
+        if !composer::close(self) {
+            return;
+        }
+        live::leave(self, "");
+        playback::stop(self);
+        *self.queue.borrow_mut() = (Vec::new(), 0);
+        let network = match self.api().network() {
+            Network::AudioPub => Network::AnyAudio,
+            Network::AnyAudio => Network::AudioPub,
+        };
+        let api = {
+            let mut cfg = self.cfg.borrow_mut();
+            cfg.network = network;
+            cfg.save();
+            Api::for_config(&cfg)
+        };
+        *self.api.borrow_mut() = Arc::new(api);
+        for tab in 0..self.tabs.len() {
+            let ids: Vec<u64> = self.tabs[tab].borrow().iter().map(|page| page.id).collect();
+            for id in ids {
+                self.remove_page(id);
+            }
+        }
+        pages::forget_unread();
+        set_tab_count(self, TAB_NOTIFICATIONS, 0);
+        self.set_user(None);
+        self.label_menus();
+        self.w.frame.set_title(&window_title(network));
+        open_tabs(self);
+        self.w.notebook.set_selection(TAB_HOME);
+        if let Some(page) = self.top(TAB_HOME) {
+            page.list.set_focus();
+        }
+        let signed_in = self.api().token().is_some();
+        self.notify(&match (network, signed_in) {
+            (Network::AnyAudio, false) => {
+                "Now on AnyAudio, which is experimental. Use File, Sign in to sign in.".to_string()
+            }
+            (Network::AnyAudio, true) => "Now on AnyAudio, which is experimental".to_string(),
+            (network, _) => format!("Now on {}", network.name()),
+        });
+    }
+
+    /// Names the menu items that depend on the network in use.
+    fn label_menus(&self) {
+        let Some(menu_bar) = self.w.frame.get_menu_bar() else {
+            return;
+        };
+        let api = self.api();
+        let other = match api.network() {
+            Network::AudioPub => "Switch to &AnyAudio (experimental)",
+            Network::AnyAudio => "Switch to &AudioPub",
+        };
+        let labels = [
+            (ID_SWITCH_NETWORK, other.to_string()),
+            (ID_WEBSITE, format!("Open the {} &website", api.name())),
+            (
+                ID_FAVORITES,
+                match api.network() {
+                    Network::AudioPub => "&Favorites\tCtrl+B",
+                    Network::AnyAudio => "&Favorites (not on AnyAudio)\tCtrl+B",
+                }
+                .to_string(),
+            ),
+        ];
+        for (id, label) in labels {
+            if let Some(item) = menu_bar.find_item(id) {
+                item.set_label(&label);
+            }
         }
     }
 
@@ -429,6 +512,7 @@ fn build_menu_bar(read_chat: bool, speed: f32, skip_seconds: u32) -> MenuBar {
         .append_separator()
         .append_item(ID_SIGN_IN, "Sign &in...", "")
         .append_item(ID_SIGN_OUT, "Sign &out", "")
+        .append_item(ID_SWITCH_NETWORK, "Switch to &AnyAudio (experimental)", "")
         .append_separator()
         .append_item(ID_SETTINGS, "&Settings...\tCtrl+,", "")
         .append_item(ID_HOTKEYS, "Global &hotkeys...", "")
@@ -515,8 +599,9 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
         ID_NEW_AUDIO => composer::open(app),
         ID_HOTKEYS => hotkeys::edit(app),
         ID_SIGN_IN => dialogs::sign_in(app),
+        ID_SWITCH_NETWORK => app.switch_network(),
         ID_SIGN_OUT => {
-            app.api.sign_out();
+            app.api().sign_out();
             app.cfg.borrow().set_token(None);
             app.set_user(None);
             app.notify("Signed out");
@@ -542,6 +627,9 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
             }
             None => app.notify("Sign in to see your profile. Use File, Sign in."),
         },
+        ID_FAVORITES if !app.api().has(Feature::Subscriptions) => {
+            app.notify("AnyAudio doesn't keep a list of the audio you like");
+        }
         ID_FAVORITES if app.user.borrow().is_none() => {
             app.notify("Sign in to see your favorites. Use File, Sign in.");
         }
@@ -584,14 +672,14 @@ pub fn dispatch(app: &Rc<App>, id: Id) {
         }
         ID_HELP => open_help(app),
         ID_CHECK_UPDATES => check_for_updates(app, CheckTrigger::Manual),
-        ID_WEBSITE => open_in_browser(&app.api.base),
+        ID_WEBSITE => open_in_browser(&app.api().website()),
         ID_ABOUT => dialogs::message(
             app,
             "About Pubseed",
             concat!(
                 "Pubseed ",
                 env!("CARGO_PKG_VERSION"),
-                "\nAn accessible desktop client for AudioPub."
+                "\nAn accessible desktop client for AudioPub, and, as an experiment, AnyAudio."
             ),
         ),
         _ => {
@@ -733,7 +821,7 @@ fn handle_key(app: &Rc<App>, code: i32, shift: bool) -> bool {
 
 pub fn build(cfg: Config) {
     let frame = Frame::builder()
-        .with_title("Pubseed")
+        .with_title(&window_title(cfg.network))
         .with_size(Size::new(900, 700))
         .build();
     let root = Panel::builder(&frame).build();
@@ -783,7 +871,7 @@ pub fn build(cfg: Config) {
     speech::install(frame.get_handle());
 
     let app = Rc::new(App {
-        api: Arc::new(Api::new(&cfg.site_url, &cfg.stream_url, cfg.token())),
+        api: RefCell::new(Arc::new(Api::for_config(&cfg))),
         player: RefCell::new(Player::new(cfg.volume, cfg.speed)),
         cfg: RefCell::new(cfg),
         user: RefCell::new(None),
@@ -814,6 +902,7 @@ pub fn build(cfg: Config) {
     });
     APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
     app.set_user(None);
+    app.label_menus();
 
     // A menu choice, from the menu bar or a row's menu. `call_after` lets the
     // menu finish closing before a command opens a dialog or closes a page.
@@ -888,15 +977,7 @@ pub fn build(cfg: Config) {
         event.skip(true);
     });
 
-    let kinds = [
-        Kind::Feed(Source::Home),
-        Kind::Feed(Source::Subscriptions),
-        Kind::Live,
-        Kind::Notifications,
-    ];
-    for (tab, kind) in kinds.into_iter().enumerate() {
-        pages::open(&app, tab, kind);
-    }
+    open_tabs(&app);
 
     let timer = Timer::new(&frame);
     timer.on_tick(move |_| {
@@ -938,6 +1019,27 @@ pub fn build(cfg: Config) {
     }
     if app.cfg.borrow().check_for_updates {
         check_for_updates(&app, CheckTrigger::Automatic);
+    }
+}
+
+/// Opens each tab's first page.
+fn open_tabs(app: &Rc<App>) {
+    let kinds = [
+        Kind::Feed(Source::Home),
+        Kind::Feed(Source::Subscriptions),
+        Kind::Live,
+        Kind::Notifications,
+    ];
+    for (tab, kind) in kinds.into_iter().enumerate() {
+        pages::open(app, tab, kind);
+    }
+}
+
+/// The window's title says which network is in use when it isn't AudioPub.
+fn window_title(network: Network) -> String {
+    match network {
+        Network::AudioPub => "Pubseed".to_string(),
+        network => format!("Pubseed - {}", network.name()),
     }
 }
 

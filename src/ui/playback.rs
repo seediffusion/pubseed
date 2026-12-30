@@ -52,22 +52,12 @@ fn start(app: &Rc<App>, now: Now, urls: Vec<String>) {
 }
 
 fn play_audio(app: &Rc<App>, audio: Audio) {
-    // The upload as it was sent, then the site's AAC copy of it for formats
-    // this player cannot decode.
-    let urls = vec![
-        format!("{}/audio/{}", app.api.base, audio.id),
-        format!("{}/audio/{}.aac", app.api.base, audio.id),
-    ];
+    let urls = app.api().audio_urls(&audio);
     start(app, Now::Audio(audio), urls);
 }
 
 pub fn play_stream(app: &Rc<App>, stream: Stream) {
-    let broadcaster = stream
-        .user
-        .as_ref()
-        .map(|user| user.id.clone())
-        .unwrap_or_default();
-    let urls = vec![format!("{}/{broadcaster}", app.api.stream_base)];
+    let urls = app.api().stream_urls(&stream);
     start(app, Now::Live(stream), urls);
 }
 

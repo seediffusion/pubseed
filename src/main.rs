@@ -4,9 +4,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod acc;
+mod anyaudio;
 mod api;
 mod config;
 mod devalue;
+mod flac;
 mod player;
 mod recorder;
 mod sounds;

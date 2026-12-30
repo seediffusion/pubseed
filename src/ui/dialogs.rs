@@ -196,14 +196,19 @@ pub fn edit_audio(app: &App, audio: &Audio, remaining: Option<i64>) -> Option<(S
     let title = form.text("Title", TextCtrlStyle::Default);
     title.set_max_length(120);
     title.set_value(&audio.title);
-    form.label("Description (optional)");
+    let description_name = if app.api().has(Feature::NoDescription) {
+        "Description (optional)"
+    } else {
+        "Description"
+    };
+    form.label(description_name);
     let description = TextCtrl::builder(&form.panel)
         .with_style(TextCtrlStyle::MultiLine)
         .with_size(Size::new(340, 160))
         .build();
     description.set_max_length(5000);
     description.set_value(&audio.description);
-    form.add(&description, "Description (optional)");
+    form.add(&description, description_name);
     if let Some(remaining) = remaining {
         form.label(&format!(
             "You can edit this {remaining} more time{}.",
@@ -220,6 +225,10 @@ pub fn edit_audio(app: &App, audio: &Audio, remaining: Option<i64>) -> Option<(S
 }
 
 pub fn sign_in(app: &Rc<App>) {
+    if app.api().network() == Network::AnyAudio {
+        sign_in_to_anyaudio(app);
+        return;
+    }
     let form = Form::new(app, "Sign in to AudioPub");
     let email = form.text("Email address", TextCtrlStyle::Default);
     let password = form.text("Password", TextCtrlStyle::Password);
@@ -243,6 +252,112 @@ pub fn sign_in(app: &Rc<App>) {
             Err(error) => message(app, "Sign in", &error),
         },
     );
+}
+
+/// Signs in to AnyAudio: through the browser when this copy of Pubseed can,
+/// or with a personal API key.
+fn sign_in_to_anyaudio(app: &Rc<App>) {
+    if !crate::anyaudio::browser_sign_in_available() {
+        sign_in_with_key(app);
+        return;
+    }
+    let form = Form::new(app, "Sign in to AnyAudio");
+    form.label(
+        "Sign in on AnyAudio's website, in your browser, or with an API key you made there.",
+    );
+    let row = BoxSizer::builder(Orientation::Horizontal).build();
+    let button = |label: &str, id| {
+        let button = Button::builder(&form.panel)
+            .with_label(label)
+            .with_id(id)
+            .build();
+        row.add(&button, 0, SizerFlag::All, 8);
+        button
+    };
+    let browser = button("Sign in with my &browser", ID_YES);
+    let key = button("Use an API &key", ID_NO);
+    button("Cancel", ID_CANCEL);
+    let dialog = form.dialog;
+    browser.on_click(move |_| dialog.end_modal(ID_YES));
+    key.on_click(move |_| dialog.end_modal(ID_NO));
+    browser.set_default();
+    form.sizer.add_sizer(&row, 0, SizerFlag::AlignRight, 0);
+    form.panel.set_sizer(form.sizer, true);
+    let outer = BoxSizer::builder(Orientation::Vertical).build();
+    outer.add(&form.panel, 1, SizerFlag::Expand, 0);
+    dialog.set_sizer_and_fit(outer, true);
+    browser.set_focus();
+    let chosen = app.modal(|| dialog.show_modal());
+    dialog.destroy();
+    match chosen {
+        ID_YES => sign_in_with_browser(app),
+        ID_NO => sign_in_with_key(app),
+        _ => {}
+    }
+}
+
+fn sign_in_with_browser(app: &Rc<App>) {
+    let api = app.api();
+    let Api::AnyAudio(client) = &*api else { return };
+    let pending = match client.start_browser_sign_in() {
+        Ok(pending) => pending,
+        Err(error) => return message(app, "Sign in", &error),
+    };
+    if !wxdragon::utils::launch_default_browser(
+        &pending.url,
+        wxdragon::utils::BrowserLaunchFlags::Default,
+    ) {
+        return message(app, "Sign in", "Couldn't open your browser");
+    }
+    app.notify("AnyAudio is open in your browser. Choose Allow there, then come back to Pubseed.");
+    background(
+        app,
+        move |api| match api {
+            Api::AnyAudio(client) => client.finish_browser_sign_in(pending),
+            Api::AudioPub(_) => Err(String::new()),
+        },
+        signed_in_to_anyaudio,
+    );
+}
+
+fn sign_in_with_key(app: &Rc<App>) {
+    let form = Form::new(app, "Sign in to AnyAudio");
+    form.label(
+        "Make an API key on AnyAudio, under Settings, API, then paste it here. \
+         Pubseed keeps it in Windows Credential Manager.",
+    );
+    let key = form.text("API key", TextCtrlStyle::Default);
+    let confirmed = form.run(app, "Sign in", &key);
+    let key = key.get_value().trim().to_string();
+    form.dialog.destroy();
+    if !confirmed || key.is_empty() {
+        return;
+    }
+    app.notify("Signing in");
+    background(
+        app,
+        move |api| match api {
+            Api::AnyAudio(client) => client.sign_in_with_key(&key),
+            Api::AudioPub(_) => Err(String::new()),
+        },
+        signed_in_to_anyaudio,
+    );
+}
+
+/// The end of signing in to AnyAudio, which saves the sign-in itself.
+fn signed_in_to_anyaudio(app: &Rc<App>, result: crate::api::Result<User>) {
+    // Ignored if the user has moved to AudioPub in the meantime.
+    if app.api().network() != Network::AnyAudio {
+        return;
+    }
+    match result {
+        Ok(user) => {
+            app.set_user(Some(user));
+            app.notify("Signed in");
+            app.reload_everything();
+        }
+        Err(error) => message(app, "Sign in", &error),
+    }
 }
 
 pub fn settings(app: &Rc<App>) {

@@ -4,6 +4,8 @@ Pubseed is a desktop client for [AudioPub](https://audiopub.site), the audio sha
 
 It was built for screen reader users first. Everything can be done from the keyboard, every command lives in the menu bar with its shortcut next to it, and chat messages can be spoken through NVDA, JAWS or Narrator, or through any SAPI voice you have installed if you'd rather keep your screen reader free. It also follows the Windows dark mode setting.
 
+It can also be used with [AnyAudio](https://anyaud.io), the Any Audio Network, as an experiment: File, Switch to AnyAudio.
+
 Pubseed is in early development and only runs on Windows for now. Broadcasting your own streams isn't part of it yet; if you want to stream to AudioPub, have a look at [Pubsplash](https://github.com/cha0t1cnu3tral/pubsplash).
 
 ## Installing
@@ -73,6 +75,8 @@ Recordings are saved as WAV, which is simple but large, at roughly 5.5 MB a minu
 
 Use File, Sign in with your AudioPub email and password. Your password is only sent to AudioPub to sign you in and is never saved. What Pubseed keeps is the session AudioPub gives back, and that goes in Windows Credential Manager under "Pubseed: https://audiopub.site" rather than in a file. Signing out deletes it.
 
+On AnyAudio, File, Sign in either opens AnyAudio's sign-in page in your browser or asks for a personal API key from AnyAudio's Settings, API, depending on how Pubseed was built (see below). Either way, the sign-in goes in Windows Credential Manager under "Pubseed: https://anyaud.io".
+
 Your other settings are in `%APPDATA%\pubseed\settings.json`.
 
 ## Building
@@ -93,6 +97,18 @@ cargo build --release
 ```
 
 The first build downloads the wxWidgets source and compiles it, which takes several minutes. Builds after that are quick. `cargo run` starts the app.
+
+### AnyAudio's browser sign-in
+
+Signing in to AnyAudio through the browser needs Pubseed's application on AnyAudio: its id and its secret. They're never in the repository. Set them in the environment before building a release, and they're built into the program:
+
+```
+$env:PUBSEED_ANYAUDIO_APP_ID = 'the application id'
+$env:PUBSEED_ANYAUDIO_APP_SECRET = 'the application secret'
+cargo build --release
+```
+
+A build without them still works with AnyAudio, but signs in with a personal API key only. The application is registered on AnyAudio with `http://127.0.0.1/callback` as its redirect address: Pubseed listens on a free port of that address while you sign in, which AnyAudio allows for installed programs. Anyone with the program can dig the secret out of it, so it only identifies the app, and the sign-in is protected by PKCE as well.
 
 To make the setup program, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and, after a release build, run:
 
@@ -126,9 +142,11 @@ Keep a backup of `pubseed.key` and its password somewhere safe, and never put th
 
 `cargo test` runs the offline tests. A couple of tests talk to the real AudioPub site and play audio, so they're skipped by default; run them with `cargo test -- --ignored`.
 
-## How it talks to AudioPub
+## How it talks to AudioPub and AnyAudio
 
 AudioPub doesn't have a public API, so Pubseed uses the same endpoints the website does: the `__data.json` page data that SvelteKit serves, the site's form actions for things like favoriting and commenting, and the live events feed for chat. If the site changes, parts of Pubseed may stop working until they're updated. The site's source is at [the-byte-bender/audiopub-sv](https://github.com/the-byte-bender/audiopub-sv).
+
+AnyAudio has a JSON API, documented at [anyaud.io/help/api](https://anyaud.io/help/api) for signed-in accounts, and Pubseed uses that, in `src/anyaudio.rs`. `src/api.rs` hands each request to whichever network is in use.
 
 ## Thanks
 

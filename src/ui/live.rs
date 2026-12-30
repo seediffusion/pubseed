@@ -49,7 +49,7 @@ fn enter(app: &Rc<App>, joined: StreamPage) {
         listeners: stream.active_listeners,
     });
 
-    let (api, stream_id, page_id) = (app.api.clone(), stream.id.clone(), page.id);
+    let (api, stream_id, page_id) = (app.api(), stream.id.clone(), page.id);
     std::thread::spawn(move || {
         api.follow_events(&stream_id, &cancel, |event| {
             wxdragon::call_after(Box::new(move || {
